@@ -62,7 +62,7 @@ import com.atlauncher.utils.Utils;
 public final class LauncherFrame extends JFrame implements RelocalizationListener {
     public JTabbedPane tabbedPane;
 
-    private Map<Integer, Tab> tabs = new HashMap<>();
+    private Map<Integer, Tab> tabs = new java.util.LinkedHashMap<>(); // MC OS: tabs show in this order
 
     public LauncherFrame(boolean show) {
         LogManager.info("Launcher opening");
@@ -188,6 +188,9 @@ public final class LauncherFrame extends JFrame implements RelocalizationListene
         InstancesTab instancesTab = new InstancesTab();
         this.tabs.put(UIConstants.LAUNCHER_INSTANCES_TAB, instancesTab);
         PerformanceManager.end("instancesTab");
+
+        // MC OS: changing your skin gets its own tab, so it's easy to find
+        this.tabs.put(UIConstants.LAUNCHER_SKIN_TAB, new com.atlauncher.gui.tabs.SkinTab());
 
         PerformanceManager.start("serversTab");
         ServersTab serversTab = new ServersTab();

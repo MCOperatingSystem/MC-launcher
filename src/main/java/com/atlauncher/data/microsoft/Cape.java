@@ -17,7 +17,11 @@
  */
 package com.atlauncher.data.microsoft;
 
-// TODO: I dunno what this looks like right now
 public class Cape {
     public String id;
+    /** ACTIVE for the cape that's worn, INACTIVE for the others. */
+    public String state;
+    public String url;
+    /** The cape's name, such as Migrator. */
+    public String alias;
 }

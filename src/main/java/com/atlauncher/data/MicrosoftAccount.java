@@ -84,7 +84,25 @@ public final class MicrosoftAccount extends AbstractAccount {
     public boolean customSkin;
     public boolean skinSlim;
 
+    /**
+     * MC OS: the account the player signed in with in Prism Launcher (see {@link com.atlauncher.prism.PrismAccount}).
+     * Never saved: it only lets the skin windows change that account's skin and cape.
+     */
+    public transient com.atlauncher.prism.PrismAccount prismAccount;
+
     private MicrosoftAccount() {
+    }
+
+    /**
+     * MC OS: an account that changes the skin of the Microsoft account signed in through Prism Launcher.
+     */
+    public static MicrosoftAccount fromPrism(com.atlauncher.prism.PrismAccount prism) {
+        MicrosoftAccount account = new MicrosoftAccount();
+        account.prismAccount = prism;
+        account.username = prism.name;
+        account.minecraftUsername = prism.name;
+        account.uuid = prism.uuid;
+        return account;
     }
 
     /**
@@ -220,6 +238,15 @@ public final class MicrosoftAccount extends AbstractAccount {
 
     public boolean refreshAccessToken(boolean force) {
         if (offline) {
+            return true;
+        }
+        if (prismAccount != null) {
+            String token = prismAccount.freshToken();
+            if (token == null) {
+                LogManager.error("Couldn't get a Minecraft token from Prism Launcher's account");
+                return false;
+            }
+            this.accessToken = token;
             return true;
         }
 

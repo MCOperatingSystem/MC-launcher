@@ -67,6 +67,7 @@ public class AccountsTab extends HierarchyPanel implements Tab {
     private JLabel userSkin;
     private JPanel skinButtons;
     private JButton reloadSkinButton;
+    private JButton goToSkinTab;
     private JComboBox<ComboItem<String>> accountsComboBox;
     private JButton deleteButton;
     private JButton loginWithMicrosoftButton;
@@ -239,6 +240,13 @@ public class AccountsTab extends HierarchyPanel implements Tab {
         skinPanel.add(userSkin);
         skinPanel.add(Box.createVerticalStrut(12));
         skinPanel.add(skinButtons);
+
+        // MC OS: the Microsoft account is signed in through Prism, so it isn't listed here; point to the Skin tab
+        goToSkinTab = new JButton(GetText.tr("Change Skin"));
+        goToSkinTab.setAlignmentX(Component.CENTER_ALIGNMENT);
+        goToSkinTab.setToolTipText(GetText.tr("Change the skin of the account you play with, in the Skin tab"));
+        goToSkinTab.addActionListener(e -> App.navigate(com.atlauncher.constants.UIConstants.LAUNCHER_SKIN_TAB));
+        skinPanel.add(goToSkinTab);
         skinPanel.add(Box.createVerticalGlue());
 
         add(infoPanel, BorderLayout.NORTH);
@@ -382,6 +390,7 @@ public class AccountsTab extends HierarchyPanel implements Tab {
             if (account == null) {
                 deleteButton.setVisible(false);
                 skinButtons.setVisible(false);
+                goToSkinTab.setVisible(true);
                 userSkin.setIcon(SkinUtils.getDefaultSkin());
                 userSkin.setCursor(Cursor.getDefaultCursor());
                 userSkin.setToolTipText(null);
@@ -401,6 +410,7 @@ public class AccountsTab extends HierarchyPanel implements Tab {
 
                 deleteButton.setText(GetText.tr("Delete"));
                 skinButtons.setVisible(true);
+                goToSkinTab.setVisible(false);
                 userSkin.setIcon(account.getMinecraftSkin());
                 userSkin.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
                 userSkin.setToolTipText(GetText.tr("Click to edit your skin"));
@@ -435,6 +445,7 @@ public class AccountsTab extends HierarchyPanel implements Tab {
         removeAll();
         userSkin = null;
         skinButtons = null;
+        goToSkinTab = null;
         accountsComboBox = null;
         deleteButton = null;
         loginWithMicrosoftButton = null;

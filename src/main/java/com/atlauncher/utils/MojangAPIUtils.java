@@ -83,6 +83,34 @@ public class MojangAPIUtils {
         return false;
     }
 
+    /**
+     * MC OS: wears one of the account's capes, or none.
+     *
+     * @param capeId the cape to wear, or null to hide the cape
+     * @return if it worked
+     */
+    public static boolean setCape(MicrosoftAccount account, String capeId) {
+        String url = "https://api.minecraftservices.com/minecraft/profile/capes/active";
+        Request.Builder request = new Request.Builder().url(url).header("Authorization",
+                "Bearer " + account.getAccessToken());
+        if (capeId == null) {
+            request.delete();
+        } else {
+            JsonObject body = new JsonObject();
+            body.addProperty("capeId", capeId);
+            request.put(RequestBody.create(body.toString(), MediaType.parse("application/json")));
+        }
+        try (Response response = Network.CLIENT.newCall(request.build()).execute()) {
+            if (!response.isSuccessful()) {
+                LogManager.error("Error changing cape. Response code was " + response.code());
+            }
+            return response.isSuccessful();
+        } catch (IOException e) {
+            LogManager.logStackTrace("Error changing cape", e);
+            return false;
+        }
+    }
+
     public static String getCurrentUsername(String uuid) {
         java.lang.reflect.Type type = new TypeToken<List<NameHistory>>() {}.getType();
 
