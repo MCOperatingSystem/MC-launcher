@@ -959,13 +959,25 @@ public class Instance extends MinecraftVersion implements ModManagement {
      * MC OS: Prism is invisible, so if the game doesn't start this says why instead of nothing happening.
      */
     private void watchPrismLaunch(com.atlauncher.prism.PrismBridge.Launch launch) {
+        javax.swing.JDialog starting = startingDialog();
         Thread watcher = new Thread(() -> {
             try {
                 switch (launch.waitForGame()) {
                     case STARTED:
-                        LogManager.info(launcher.name + " is running (started by Prism Launcher)");
+                        LogManager.info(launcher.name + " is running (started by Prism Launcher after "
+                            + launch.secondsSinceStart() + "s)");
+                        javax.swing.SwingUtilities.invokeLater(() -> {
+                            if (starting.getContentPane().getComponentCount() > 0
+                                && starting.getContentPane().getComponent(0) instanceof javax.swing.JLabel) {
+                                ((javax.swing.JLabel) starting.getContentPane().getComponent(0))
+                                    .setText(GetText.tr("Minecraft is loading..."));
+                            }
+                        });
+                        launch.waitForWindow(5 * 60_000);
+                        LogManager.info(launcher.name + "'s window is up after " + launch.secondsSinceStart() + "s");
                         break;
                     case NEEDS_ANSWER:
+                        javax.swing.SwingUtilities.invokeLater(starting::dispose);
                         LogManager.error("Prism Launcher was waiting for an answer before starting " + launcher.name
                             + ":\n" + launch.detail());
                         DialogManager.okDialog().setTitle(GetText.tr("Prism Launcher Needs You"))
@@ -975,6 +987,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
                             .setType(DialogManager.WARNING).show();
                         break;
                     case FAILED:
+                        javax.swing.SwingUtilities.invokeLater(starting::dispose);
                         LogManager.error("Prism Launcher stopped before " + launcher.name + " started:\n"
                             + launch.detail());
                         DialogManager.okDialog().setTitle(GetText.tr("The Game Didn't Start"))
@@ -986,11 +999,50 @@ public class Instance extends MinecraftVersion implements ModManagement {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
+                javax.swing.SwingUtilities.invokeLater(starting::dispose);
                 App.launcher.setMinecraftLaunched(false);
             }
         }, "mcos-prism-launch");
         watcher.setDaemon(true);
         watcher.start();
+    }
+
+    /**
+     * MC OS: a small window that says the game is on its way while invisible Prism gets it ready (it doesn't block
+     * the launcher).
+     */
+    private javax.swing.JDialog startingDialog() {
+        javax.swing.JDialog[] dialog = new javax.swing.JDialog[1];
+        Runnable build = () -> {
+            javax.swing.JDialog d = new javax.swing.JDialog(App.launcher.getParent(),
+                GetText.tr("Starting {0}", launcher.name), ModalityType.MODELESS);
+            d.setDefaultCloseOperation(javax.swing.WindowConstants.DISPOSE_ON_CLOSE);
+            javax.swing.JPanel panel = new javax.swing.JPanel(new BorderLayout(0, 10));
+            panel.setBorder(javax.swing.BorderFactory.createEmptyBorder(16, 20, 16, 20));
+            javax.swing.JLabel label = new javax.swing.JLabel(GetText.tr("Getting Minecraft ready..."));
+            javax.swing.JProgressBar bar = new javax.swing.JProgressBar();
+            bar.setIndeterminate(true);
+            javax.swing.JLabel hint = new javax.swing.JLabel(GetText.tr(
+                "The first start of a Minecraft version downloads the game, so it takes longer."));
+            panel.add(label, BorderLayout.NORTH);
+            panel.add(bar, BorderLayout.CENTER);
+            panel.add(hint, BorderLayout.SOUTH);
+            d.setContentPane(panel);
+            d.pack();
+            d.setLocationRelativeTo(App.launcher.getParent());
+            d.setVisible(true);
+            dialog[0] = d;
+        };
+        if (javax.swing.SwingUtilities.isEventDispatchThread()) {
+            build.run();
+        } else {
+            try {
+                javax.swing.SwingUtilities.invokeAndWait(build);
+            } catch (Exception e) {
+                return new javax.swing.JDialog();
+            }
+        }
+        return dialog[0];
     }
 
     public boolean launch(boolean offline) {
