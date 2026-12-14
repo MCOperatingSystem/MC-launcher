@@ -175,7 +175,10 @@ public final class PrismBridge {
     public static final class Launch {
         /** Without any download or log progress for this long, Prism is waiting on a hidden question. */
         static final long STALL_MS = 60_000;
-        private static final long POLL_MS = 2_000;
+        private static final long POLL_MS = 1_000;
+        /** Lines the game logs once its window is up (LWJGL 3 games, then any game at the title screen). */
+        static final java.util.regex.Pattern WINDOW_OPEN = java.util.regex.Pattern
+                .compile("Backend library: LWJGL|" + PrismSmokeTest.TITLE_SCREEN.pattern());
 
         private final PrismInstall prism;
         private final String id;
@@ -206,6 +209,7 @@ public final class PrismBridge {
         public Outcome waitForGame() throws InterruptedException {
             long lastActivity = System.currentTimeMillis();
             long lastStamp = activityStamp();
+            long lastCheck = lastActivity;
             while (true) {
                 Thread.sleep(POLL_MS);
                 if (gameRunning()) {
@@ -219,8 +223,12 @@ public final class PrismBridge {
                     detail = logTail(prism.logFile(), 15);
                     return Outcome.FAILED;
                 }
-                long stamp = activityStamp();
                 long now = System.currentTimeMillis();
+                if (now - lastCheck < 5_000) {
+                    continue; // walking Prism's download folders is the slow part: not every second
+                }
+                lastCheck = now;
+                long stamp = activityStamp();
                 if (stamp != lastStamp) {
                     lastStamp = stamp;
                     lastActivity = now;
@@ -232,6 +240,37 @@ public final class PrismBridge {
                     return Outcome.NEEDS_ANSWER;
                 }
             }
+        }
+
+        /**
+         * After {@link Outcome#STARTED}: waits until the game has opened its window (or crashed/closed, or the time is
+         * up), so the player isn't left looking at nothing while it loads.
+         */
+        public void waitForWindow(long timeoutMs) throws InterruptedException {
+            Path latest = gameDir.resolve("logs").resolve("latest.log");
+            long until = System.currentTimeMillis() + timeoutMs;
+            while (System.currentTimeMillis() < until) {
+                try {
+                    if (Files.exists(latest)) {
+                        String text = new String(Files.readAllBytes(latest), java.nio.charset.StandardCharsets.UTF_8);
+                        if (WINDOW_OPEN.matcher(text).find() || PrismSmokeTest.CRASHED.matcher(text).find()) {
+                            return;
+                        }
+                    }
+                } catch (IOException e) {
+                    // being written; look again
+                }
+                long pid = Procs.pid(process);
+                if (!process.isAlive() && (pid < 0 || Procs.descendants(pid).isEmpty())) {
+                    return;
+                }
+                Thread.sleep(500);
+            }
+        }
+
+        /** @return seconds since Play */
+        public long secondsSinceStart() {
+            return (System.currentTimeMillis() - started) / 1000;
         }
 
         private boolean gameRunning() {
