@@ -28,4 +28,5 @@ This changelog only contains the changes that are unreleased. For changes for in
 
 - MC OS: every merge to main publishes a release by itself (no tag needed)
 - Linux icon now uses the logo version made for dark panels (white "Launcher" text)
+- MC OS: Multi Keybinds builds now come from github.com/MCOperatingSystem/multi-keybinds
 - New splash screen and default pack picture
