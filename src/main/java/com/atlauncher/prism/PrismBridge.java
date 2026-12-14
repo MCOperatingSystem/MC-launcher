@@ -226,7 +226,8 @@ public final class PrismBridge {
                     lastActivity = now;
                 } else if (now - lastActivity > STALL_MS) {
                     detail = logTail(prism.logFile(), 15);
-                    stop(process.toHandle());
+                    stopTree(Procs.pid(process));
+                    process.destroy();
                     showPrism();
                     return Outcome.NEEDS_ANSWER;
                 }
@@ -242,19 +243,26 @@ public final class PrismBridge {
             } catch (IOException e) {
                 // keep looking at the processes
             }
-            return process.toHandle().descendants().anyMatch(Launch::isGame);
+            long pid = Procs.pid(process);
+            if (pid < 0) {
+                return false;
+            }
+            for (long child : Procs.descendants(pid)) {
+                if (isGame(child)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
-        static boolean isGame(ProcessHandle handle) {
-            ProcessHandle.Info info = handle.info();
-            String[] args = info.arguments().orElse(new String[0]);
-            for (String arg : args) {
+        static boolean isGame(long pid) {
+            String[] cmdline = Procs.cmdline(pid);
+            for (String arg : cmdline) {
                 if (arg.contains("org.prismlauncher.EntryPoint") || arg.contains("net.minecraft.client")) {
                     return true;
                 }
             }
-            String cmd = info.command().orElse("");
-            return cmd.endsWith("/java") && args.length > 0;
+            return cmdline.length > 1 && (cmdline[0].endsWith("/java") || cmdline[0].equals("java"));
         }
 
         /** Changes while Prism logs or downloads (game, libraries, Java), i.e. while it isn't stuck. */
@@ -298,10 +306,6 @@ public final class PrismBridge {
             }
         }
 
-        private static void stop(ProcessHandle handle) {
-            handle.descendants().forEach(ProcessHandle::destroy);
-            handle.destroy();
-        }
     }
 
     /**
@@ -309,28 +313,31 @@ public final class PrismBridge {
      * question nobody saw). Prism runs once: a new launch would only be handed to the stuck one.
      */
     static void stopHiddenPrisms() {
-        ProcessHandle.allProcesses().filter(PrismBridge::isHiddenPrism)
-                .filter(p -> p.descendants().noneMatch(Launch::isGame)).forEach(p -> {
-                    p.descendants().forEach(ProcessHandle::destroy);
-                    p.destroy();
-                });
+        for (long pid : Procs.all()) {
+            if (isHiddenPrism(pid) && Procs.descendants(pid).stream().noneMatch(Launch::isGame)) {
+                stopTree(pid);
+            }
+        }
     }
 
-    private static boolean isHiddenPrism(ProcessHandle handle) {
-        try {
-            Path proc = java.nio.file.Paths.get("/proc", String.valueOf(handle.pid()));
-            String cmdline = new String(Files.readAllBytes(proc.resolve("cmdline")),
-                    java.nio.charset.StandardCharsets.UTF_8).replace('\0', ' ');
-            if (!cmdline.toLowerCase(Locale.ENGLISH).contains("prismlauncher") || !cmdline.contains("--launch")
-                    || cmdline.contains("--dir")) {
-                return false; // --dir: the Minecraft updater's test runs, which stop themselves
-            }
-            String environ = new String(Files.readAllBytes(proc.resolve("environ")),
-                    java.nio.charset.StandardCharsets.UTF_8);
-            return ("\0" + environ).contains("\0QT_QPA_PLATFORM=offscreen\0");
-        } catch (IOException | RuntimeException e) {
-            return false; // gone, or someone else's
+    /** Stops a process and everything it started. */
+    static void stopTree(long pid) {
+        if (pid < 0) {
+            return;
         }
+        for (long child : Procs.descendants(pid)) {
+            Procs.stop(child);
+        }
+        Procs.stop(pid);
+    }
+
+    private static boolean isHiddenPrism(long pid) {
+        String cmdline = String.join(" ", Procs.cmdline(pid));
+        if (!cmdline.toLowerCase(Locale.ENGLISH).contains("prismlauncher") || !cmdline.contains("--launch")
+                || cmdline.contains("--dir")) {
+            return false; // --dir: the Minecraft updater's test runs, which stop themselves
+        }
+        return Arrays.asList(Procs.environ(pid)).contains("QT_QPA_PLATFORM=offscreen");
     }
 
     static String logTail(Path file, int lines) {
