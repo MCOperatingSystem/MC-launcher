@@ -74,19 +74,75 @@ public final class PrismInstall {
     }
 
     /**
-     * @return if Prism has been set up (its first-start questions answered and an account added)
+     * @return if Prism has been set up: a Microsoft account that owns Minecraft is signed in. Without one Prism
+     *         opens its setup window or asks questions before launching, which nobody would see.
      */
     public boolean isSetUp() {
-        if (!Files.isRegularFile(dataDir.resolve("prismlauncher.cfg"))) {
-            return false;
-        }
+        return Files.isRegularFile(dataDir.resolve("prismlauncher.cfg")) && playableAccount() != null;
+    }
+
+    /**
+     * @return the profile id of the account Prism should play with: the active Microsoft account if it owns
+     *         Minecraft, else the first one that does; null if there's none
+     */
+    public String playableAccount() {
         try (java.io.Reader reader = Files.newBufferedReader(dataDir.resolve("accounts.json"),
                 java.nio.charset.StandardCharsets.UTF_8)) {
-            com.google.gson.JsonObject json = com.google.gson.JsonParser.parseReader(reader).getAsJsonObject();
-            return json.has("accounts") && json.getAsJsonArray("accounts").size() > 0;
+            return playableAccount(com.google.gson.JsonParser.parseReader(reader).getAsJsonObject());
         } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static String playableAccount(com.google.gson.JsonObject accountsJson) {
+        if (!accountsJson.has("accounts") || !accountsJson.get("accounts").isJsonArray()) {
+            return null;
+        }
+        String first = null;
+        for (com.google.gson.JsonElement element : accountsJson.getAsJsonArray("accounts")) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            com.google.gson.JsonObject account = element.getAsJsonObject();
+            String id = profileId(account);
+            if (id == null || !ownsMinecraft(account)) {
+                continue;
+            }
+            if (account.has("active") && account.get("active").getAsBoolean()) {
+                return id;
+            }
+            if (first == null) {
+                first = id;
+            }
+        }
+        return first;
+    }
+
+    private static String profileId(com.google.gson.JsonObject account) {
+        if (!account.has("profile") || !account.get("profile").isJsonObject()) {
+            return null;
+        }
+        com.google.gson.JsonElement id = account.getAsJsonObject("profile").get("id");
+        return id == null || !id.isJsonPrimitive() || id.getAsString().isEmpty() ? null : id.getAsString();
+    }
+
+    /** Same rule as Prism's: offline accounts never count; no entitlement saved means it's assumed. */
+    private static boolean ownsMinecraft(com.google.gson.JsonObject account) {
+        String type = account.has("type") ? account.get("type").getAsString() : "";
+        if (!"MSA".equalsIgnoreCase(type)) {
             return false;
         }
+        if (!account.has("entitlement") || !account.get("entitlement").isJsonObject()) {
+            return true;
+        }
+        com.google.gson.JsonElement owns = account.getAsJsonObject("entitlement").get("ownsMinecraft");
+        return owns == null || !owns.isJsonPrimitive() || owns.getAsBoolean();
+    }
+
+    /** Prism's current log (Prism 9 and newer keep it in logs/, older ones next to the settings). */
+    public Path logFile() {
+        Path newer = dataDir.resolve("logs").resolve("PrismLauncher-0.log");
+        return Files.exists(newer) ? newer : dataDir.resolve("PrismLauncher-0.log");
     }
 
     static Path dataHome() {

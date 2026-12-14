@@ -124,22 +124,26 @@ public final class PrismBridge {
      * setup window is opened and {@link NeedsSignInException} is thrown.
      *
      * @param offlineName play offline with this name, or null to use Prism's account normally
+     * @return the running launch; {@link Launch#waitForGame()} tells if the game really started
      */
-    public static void play(PrismInstance.Spec spec, String offlineName) throws IOException {
+    public static Launch play(PrismInstance.Spec spec, String offlineName) throws IOException {
         PrismInstall prism = PrismInstall.find();
         if (prism == null) {
             throw new IOException("Prism Launcher isn't installed");
         }
-        String id = mirror(prism, spec);
         Files.createDirectories(prism.dataDir);
         java.io.File log = prism.dataDir.resolve("mcos-play.log").toFile();
 
         if (!prism.isSetUp()) {
+            mirror(prism, spec);
             new ProcessBuilder(prism.command).redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(log)).start();
             throw new NeedsSignInException();
         }
         hideWindows(prism);
+        stopHiddenPrisms();
+        spec.account = prism.playableAccount();
+        String id = mirror(prism, spec);
 
         List<String> command = new ArrayList<>(prism.command);
         command.addAll(Arrays.asList("--launch", id));
@@ -150,27 +154,257 @@ public final class PrismBridge {
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(log));
         // Prism's windows and dialogs go nowhere; the game itself uses GLFW, which this doesn't touch
         builder.environment().put("QT_QPA_PLATFORM", "offscreen");
-        builder.start();
+        long started = System.currentTimeMillis();
+        return new Launch(prism, id, command, spec.gameDir, builder.start(), started);
+    }
+
+    /** How a launch through Prism went. */
+    public enum Outcome {
+        /** The game is running. */
+        STARTED,
+        /** Prism stopped before the game started. */
+        FAILED,
+        /**
+         * Prism was waiting for an answer nobody could see (most often: sign in again). It was stopped and opened
+         * where the player can see it.
+         */
+        NEEDS_ANSWER
+    }
+
+    /** A game being started by an invisible Prism. */
+    public static final class Launch {
+        /** Without any download or log progress for this long, Prism is waiting on a hidden question. */
+        static final long STALL_MS = 60_000;
+        private static final long POLL_MS = 2_000;
+
+        private final PrismInstall prism;
+        private final String id;
+        private final List<String> command;
+        private final Path gameDir;
+        private final Process process;
+        private final long started;
+        private String detail = "";
+
+        Launch(PrismInstall prism, String id, List<String> command, Path gameDir, Process process, long started) {
+            this.prism = prism;
+            this.id = id;
+            this.command = command;
+            this.gameDir = gameDir;
+            this.process = process;
+            this.started = started;
+        }
+
+        /** What went wrong, for the player (the end of Prism's log), after FAILED or NEEDS_ANSWER. */
+        public String detail() {
+            return detail;
+        }
+
+        /**
+         * Waits until the game is running, Prism stops, or Prism hangs on a question. Blocks: call it off the UI
+         * thread.
+         */
+        public Outcome waitForGame() throws InterruptedException {
+            long lastActivity = System.currentTimeMillis();
+            long lastStamp = activityStamp();
+            while (true) {
+                Thread.sleep(POLL_MS);
+                if (gameRunning()) {
+                    return Outcome.STARTED;
+                }
+                if (!process.isAlive()) {
+                    // another Prism that was already running may have taken the launch over; give it a moment
+                    if (process.exitValue() == 0 && System.currentTimeMillis() - started < 20_000) {
+                        continue;
+                    }
+                    detail = logTail(prism.logFile(), 15);
+                    return Outcome.FAILED;
+                }
+                long stamp = activityStamp();
+                long now = System.currentTimeMillis();
+                if (stamp != lastStamp) {
+                    lastStamp = stamp;
+                    lastActivity = now;
+                } else if (now - lastActivity > STALL_MS) {
+                    detail = logTail(prism.logFile(), 15);
+                    stop(process.toHandle());
+                    showPrism();
+                    return Outcome.NEEDS_ANSWER;
+                }
+            }
+        }
+
+        private boolean gameRunning() {
+            Path latest = gameDir.resolve("logs").resolve("latest.log");
+            try {
+                if (Files.exists(latest) && Files.getLastModifiedTime(latest).toMillis() >= started) {
+                    return true;
+                }
+            } catch (IOException e) {
+                // keep looking at the processes
+            }
+            return process.toHandle().descendants().anyMatch(Launch::isGame);
+        }
+
+        static boolean isGame(ProcessHandle handle) {
+            ProcessHandle.Info info = handle.info();
+            String[] args = info.arguments().orElse(new String[0]);
+            for (String arg : args) {
+                if (arg.contains("org.prismlauncher.EntryPoint") || arg.contains("net.minecraft.client")) {
+                    return true;
+                }
+            }
+            String cmd = info.command().orElse("");
+            return cmd.endsWith("/java") && args.length > 0;
+        }
+
+        /** Changes while Prism logs or downloads (game, libraries, Java), i.e. while it isn't stuck. */
+        private long activityStamp() {
+            long stamp = 0;
+            try {
+                Path log = prism.logFile();
+                if (Files.exists(log)) {
+                    stamp += Files.size(log);
+                }
+            } catch (IOException e) {
+                // nothing to count
+            }
+            for (String dir : Arrays.asList("libraries", "assets", "meta", "java", "cache")) {
+                Path root = prism.dataDir.resolve(dir);
+                if (!Files.isDirectory(root)) {
+                    continue;
+                }
+                try (java.util.stream.Stream<Path> paths = Files.walk(root, 6)) {
+                    stamp += paths.filter(Files::isDirectory).mapToLong(p -> {
+                        try {
+                            return Files.getLastModifiedTime(p).toMillis();
+                        } catch (IOException e) {
+                            return 0;
+                        }
+                    }).sum();
+                } catch (IOException | java.io.UncheckedIOException e) {
+                    // a folder being written to; try again next time
+                }
+            }
+            return stamp;
+        }
+
+        /** Opens the same launch where the player can see Prism's question. */
+        private void showPrism() {
+            try {
+                new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(
+                        ProcessBuilder.Redirect.appendTo(prism.dataDir.resolve("mcos-play.log").toFile())).start();
+            } catch (IOException e) {
+                // the error message says what happened
+            }
+        }
+
+        private static void stop(ProcessHandle handle) {
+            handle.descendants().forEach(ProcessHandle::destroy);
+            handle.destroy();
+        }
     }
 
     /**
-     * Prism settings that keep it out of sight: no console window, and it quits when the game closes (it has no
-     * tray icon).
+     * Stops Prisms that an earlier Play started out of sight and that are still running without a game (stuck on a
+     * question nobody saw). Prism runs once: a new launch would only be handed to the stuck one.
+     */
+    static void stopHiddenPrisms() {
+        ProcessHandle.allProcesses().filter(PrismBridge::isHiddenPrism)
+                .filter(p -> p.descendants().noneMatch(Launch::isGame)).forEach(p -> {
+                    p.descendants().forEach(ProcessHandle::destroy);
+                    p.destroy();
+                });
+    }
+
+    private static boolean isHiddenPrism(ProcessHandle handle) {
+        try {
+            Path proc = java.nio.file.Paths.get("/proc", String.valueOf(handle.pid()));
+            String cmdline = new String(Files.readAllBytes(proc.resolve("cmdline")),
+                    java.nio.charset.StandardCharsets.UTF_8).replace('\0', ' ');
+            if (!cmdline.toLowerCase(Locale.ENGLISH).contains("prismlauncher") || !cmdline.contains("--launch")
+                    || cmdline.contains("--dir")) {
+                return false; // --dir: the Minecraft updater's test runs, which stop themselves
+            }
+            String environ = new String(Files.readAllBytes(proc.resolve("environ")),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            return ("\0" + environ).contains("\0QT_QPA_PLATFORM=offscreen\0");
+        } catch (IOException | RuntimeException e) {
+            return false; // gone, or someone else's
+        }
+    }
+
+    static String logTail(Path file, int lines) {
+        try {
+            List<String> all = Files.readAllLines(file, java.nio.charset.StandardCharsets.UTF_8);
+            List<String> useful = new ArrayList<>();
+            for (String line : all) {
+                if (line.contains("Critical") || line.contains("Warning") || line.contains("rror")
+                        || line.contains("ailed")) {
+                    useful.add(line.trim());
+                }
+            }
+            if (useful.isEmpty()) {
+                useful = all;
+            }
+            return String.join("\n", useful.subList(Math.max(0, useful.size() - lines), useful.size()));
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    /**
+     * Prism settings that keep it out of sight: no console window, it quits when the game closes (it has no tray
+     * icon), and nothing it would ask at start (setup wizard: language, Java, theme) is left unanswered, because
+     * nobody could see the question and Prism would wait forever.
      */
     static void hideWindows(PrismInstall prism) throws IOException {
         Path cfg = prism.dataDir.resolve("prismlauncher.cfg");
+        List<String> lines = PrismInstance.readLines(cfg);
         java.util.Map<String, String> settings = new java.util.LinkedHashMap<>();
         settings.put("ShowConsole", "false");
         settings.put("ShowConsoleOnError", "false");
         settings.put("AutoCloseConsole", "true");
         settings.put("CloseAfterLaunch", "false");
         settings.put("QuitAfterGameStop", "true");
-        List<String> lines = PrismInstance.readLines(cfg);
+        settings.putAll(noQuestions(lines));
         byte[] updated = IniFile.set(lines, "General", settings);
         if (!new String(updated, java.nio.charset.StandardCharsets.UTF_8)
                 .equals(String.join("\n", lines) + (lines.isEmpty() ? "" : "\n"))) {
             Files.write(cfg, updated);
         }
+    }
+
+    /**
+     * Answers to everything Prism's setup wizard checks at start (Prism 12: Application::createSetupWizard), keeping
+     * the player's own answers where there are some.
+     *
+     * @param cfg the lines of prismlauncher.cfg
+     */
+    static java.util.Map<String, String> noQuestions(List<String> cfg) {
+        java.util.Map<String, String> settings = new java.util.LinkedHashMap<>();
+        // Java: Prism downloads and picks the right Java itself; without this it asks on first start and again
+        // every time the computer's name changes
+        settings.put("AutomaticJavaDownload", "true");
+        settings.put("AutomaticJavaSwitch", "true");
+        settings.put("UserAskedAboutAutomaticJavaDownload", "true");
+        settings.put("IgnoreJavaWizard", "true");
+        if (isEmpty(IniFile.get(cfg, "General", "Language"))) {
+            settings.put("Language", "en_US");
+        }
+        if (isEmpty(IniFile.get(cfg, "General", "ApplicationTheme"))) {
+            settings.put("ApplicationTheme", "system");
+        }
+        if (isEmpty(IniFile.get(cfg, "General", "IconTheme"))) {
+            settings.put("IconTheme", "flat");
+        }
+        if (!isEmpty(IniFile.get(cfg, "General", "PastebinURL"))) {
+            settings.put("PastebinURL", null);
+        }
+        return settings;
+    }
+
+    private static boolean isEmpty(String value) {
+        return value == null || value.isEmpty();
     }
 
     /**
