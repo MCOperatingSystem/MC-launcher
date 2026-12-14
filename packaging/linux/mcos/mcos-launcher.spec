@@ -5,7 +5,7 @@ Version:        %{mcosversion}
 Release:        1
 Summary:        MC OS Minecraft launcher, with Prism Launcher to start the game
 License:        GPL-3.0-or-later
-URL:            https://github.com/Kinggregv2/MCOS-launcher
+URL:            https://github.com/MCOperatingSystem/MC-launcher
 ExclusiveArch:  x86_64
 Requires:       java >= 1:17
 Requires:       xrandr

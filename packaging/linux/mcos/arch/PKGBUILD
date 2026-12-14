@@ -6,7 +6,7 @@ pkgver=${MCOS_VERSION:-0}
 pkgrel=1
 pkgdesc='MC OS Minecraft launcher, with Prism Launcher to start the game'
 arch=('any')
-url='https://github.com/Kinggregv2/MCOS-launcher'
+url='https://github.com/MCOperatingSystem/MC-launcher'
 license=('GPL-3.0-or-later')
 depends=('java-runtime>=17' 'prismlauncher' 'xorg-xrandr')
 source=('mcos-launcher.jar' 'mcos-launcher' 'mcos-launcher.desktop' 'mcos-launcher.png')

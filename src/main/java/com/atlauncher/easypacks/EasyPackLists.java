@@ -40,7 +40,7 @@ import com.atlauncher.network.NetworkClient;
  */
 public final class EasyPackLists {
     public static final String REMOTE_URL =
-            "https://raw.githubusercontent.com/Kinggregv2/MCOS-launcher/main/src/main/resources/easy-packs/packs.json";
+            "https://raw.githubusercontent.com/MCOperatingSystem/MC-launcher/main/src/main/resources/easy-packs/packs.json";
     private static final String BUILT_IN = "/easy-packs/packs.json";
 
     private EasyPackLists() {
