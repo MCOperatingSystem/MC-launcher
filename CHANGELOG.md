@@ -20,6 +20,7 @@ This changelog only contains the changes that are unreleased. For changes for in
 ### Fixes
 
 - MC OS: Play starts the game again (hidden Prism was stuck on setup questions); says why if it can't
+- MC OS: Play can be pressed again after a game started through Prism (it stayed dead until a restart)
 
 ### Misc
 

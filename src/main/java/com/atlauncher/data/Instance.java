@@ -900,11 +900,13 @@ public class Instance extends MinecraftVersion implements ModManagement {
             return false;
         }
 
+        boolean watching = false;
         String offlineName = null;
         if (offline) {
             offlineName = DialogManager.okDialog().setTitle(GetText.tr("Offline Player Name"))
                 .setContent(GetText.tr("Choose your offline player name:")).showInput("Player");
             if (offlineName == null || offlineName.isEmpty()) {
+                releasePlayLater();
                 return true;
             }
         }
@@ -917,6 +919,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
                 offlineName);
             LogManager.info("Starting " + launcher.name + " in Prism Launcher");
             watchPrismLaunch(launch);
+            watching = true;
             this.setLastPlayed(Instant.now());
             this.incrementNumberOfPlays();
             this.save();
@@ -928,8 +931,28 @@ public class Instance extends MinecraftVersion implements ModManagement {
             DialogManager.okDialog().setTitle(GetText.tr("Couldn't Start Prism Launcher"))
                 .setContent(e.getMessage()).setType(DialogManager.ERROR).show();
         }
-        App.launcher.setMinecraftLaunched(false);
+        // the caller marks the game as launched when this returns; Prism runs the game, so nothing here waits for
+        // it to close: free Play again (the watcher does so once the game is up or has failed)
+        if (!watching) {
+            releasePlayLater();
+        }
         return true;
+    }
+
+    /**
+     * MC OS: lets Play be pressed again, after the caller has marked the game as launched.
+     */
+    private static void releasePlayLater() {
+        Thread release = new Thread(() -> {
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            App.launcher.setMinecraftLaunched(false);
+        }, "mcos-play-release");
+        release.setDaemon(true);
+        release.start();
     }
 
     /**
@@ -962,6 +985,8 @@ public class Instance extends MinecraftVersion implements ModManagement {
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            } finally {
+                App.launcher.setMinecraftLaunched(false);
             }
         }, "mcos-prism-launch");
         watcher.setDaemon(true);
