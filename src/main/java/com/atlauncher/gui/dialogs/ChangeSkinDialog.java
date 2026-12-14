@@ -59,6 +59,7 @@ public class ChangeSkinDialog extends JDialog {
     private JComboBox<ComboItem<String>> skinType;
     private File selectedSkinFile;
     private JButton uploadButton;
+    private JLabel preview;
 
     private final MicrosoftAccount account;
 
@@ -67,13 +68,13 @@ public class ChangeSkinDialog extends JDialog {
     }
 
     public ChangeSkinDialog(MicrosoftAccount account, Window parent) {
-        super(parent, GetText.tr("Changing Skin"), ModalityType.DOCUMENT_MODAL);
+        super(parent, GetText.tr("Change Skin"), ModalityType.DOCUMENT_MODAL);
 
         this.account = account;
 
         Analytics.sendScreenView("Change Skin Dialog");
 
-        setSize(520, 180);
+        setSize(560, 470);
         setLocationRelativeTo(parent);
         setLayout(new BorderLayout());
         setIconImage(Utils.getImage("/assets/image/icon.png"));
@@ -93,7 +94,15 @@ public class ChangeSkinDialog extends JDialog {
     private void setupComponents() {
         // Top Panel Stuff
         JPanel top = new JPanel();
-        top.add(new JLabel(GetText.tr("Changing Skin")));
+        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
+        JLabel steps = new JLabel(
+            GetText.tr("1. Press Browse and pick your skin's .png file. 2. Check the preview. 3. Press Upload."));
+        steps.setAlignmentX(java.awt.Component.CENTER_ALIGNMENT);
+        top.add(steps);
+        preview = new JLabel(account.getMinecraftSkin());
+        preview.setAlignmentX(java.awt.Component.CENTER_ALIGNMENT);
+        top.add(Box.createVerticalStrut(8));
+        top.add(preview);
 
         // Middle Panel Stuff
         JPanel middle = new JPanel();
@@ -118,7 +127,9 @@ public class ChangeSkinDialog extends JDialog {
         JButton skinBrowseButton = new JButton(GetText.tr("Browse"));
         skinBrowseButton.addActionListener(e -> {
             JFileChooser chooser = new JFileChooser();
-            chooser.setCurrentDirectory(FileSystem.SKINS.toFile());
+            // MC OS: skins people download land in Downloads
+            File downloads = new File(System.getProperty("user.home"), "Downloads");
+            chooser.setCurrentDirectory(downloads.isDirectory() ? downloads : FileSystem.SKINS.toFile());
             chooser.setDialogTitle(GetText.tr("Select skin file"));
             chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
             chooser.setAcceptAllFileFilterUsed(false);
@@ -152,6 +163,9 @@ public class ChangeSkinDialog extends JDialog {
 
                     selectedSkinFile = selectedPath;
                     skinPath.setText(selectedPath.getAbsolutePath());
+                    preview.setIcon(com.atlauncher.utils.SkinUtils.getSkin(skinImage));
+                    // most skins say by their arms if they're slim (Alex) or classic (Steve)
+                    skinType.setSelectedIndex(com.atlauncher.utils.SkinUtils.usesSlimArms(skinImage) ? 1 : 0);
                     uploadButton.setEnabled(true);
                 } catch (IOException err) {
                     LogManager.logStackTrace("Error reading in skin", err);
@@ -171,15 +185,15 @@ public class ChangeSkinDialog extends JDialog {
         gbc.gridy++;
         gbc.insets = UIConstants.LABEL_INSETS;
         gbc.anchor = GridBagConstraints.BASELINE_TRAILING;
-        JLabel skinTypeLabel = new JLabel(GetText.tr("Skin Type") + ": ");
+        JLabel skinTypeLabel = new JLabel(GetText.tr("Arms") + ": ");
         middle.add(skinTypeLabel, gbc);
 
         gbc.gridx++;
         gbc.insets = UIConstants.FIELD_INSETS;
         gbc.anchor = GridBagConstraints.BASELINE_LEADING;
         skinType = new JComboBox<>();
-        skinType.addItem(new ComboItem<>("classic", "Classic"));
-        skinType.addItem(new ComboItem<>("slim", "Slim"));
+        skinType.addItem(new ComboItem<>("classic", GetText.tr("Classic (wide arms, like Steve)")));
+        skinType.addItem(new ComboItem<>("slim", GetText.tr("Slim (thin arms, like Alex)")));
         middle.add(skinType, gbc);
 
         // Bottom Panel Stuff

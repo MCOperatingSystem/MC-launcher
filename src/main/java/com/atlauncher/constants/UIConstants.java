@@ -51,6 +51,8 @@ public class UIConstants {
     public static final int LAUNCHER_TOOLS_TAB = 6;
     public static final int LAUNCHER_SETTINGS_TAB = 7;
     public static final int LAUNCHER_ABOUT_TAB = 8;
+    /** MC OS: change your skin and cape. Shown right after Instances. */
+    public static final int LAUNCHER_SKIN_TAB = 9;
 
     public static final String getInitialTabName(int initialTab) {
         switch (initialTab) {
@@ -72,6 +74,8 @@ public class UIConstants {
                 return "Settings";
             case UIConstants.LAUNCHER_ABOUT_TAB:
                 return "About";
+            case UIConstants.LAUNCHER_SKIN_TAB:
+                return "Skin";
         }
 
         return "Unknown";

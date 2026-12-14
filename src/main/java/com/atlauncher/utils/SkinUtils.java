@@ -136,6 +136,12 @@ public class SkinUtils {
     /**
      * Slim (Alex) skins have 3px wide arms, leaving the last 2 columns of the right arm area empty.
      */
+    /** MC OS: if a skin image (any size) has slim arms. */
+    public static boolean usesSlimArms(BufferedImage image) {
+        image = normalise(image);
+        return image.getHeight() == 64 && isSlim(image);
+    }
+
     private static boolean isSlim(BufferedImage image) {
         return Utils.nonTransparentPixels(image.getSubimage(54, 20, 2, 12)) == 0;
     }
