@@ -914,9 +914,7 @@ public class Instance extends MinecraftVersion implements ModManagement {
         try {
             Integer memory = Optional.ofNullable(this.launcher.maximumMemory).orElse(App.settings.maximumMemory);
             com.atlauncher.prism.PrismBridge.Launch launch = com.atlauncher.prism.PrismBridge.play(
-                com.atlauncher.prism.PrismBridge.spec(launcher.name, id, loaderType,
-                    launcher.loaderVersion == null ? null : launcher.loaderVersion.version, memory, getRoot()),
-                offlineName);
+                prismSpec(loaderType, memory), offlineName);
             LogManager.info("Starting " + launcher.name + " in Prism Launcher");
             watchPrismLaunch(launch);
             watching = true;
@@ -937,6 +935,13 @@ public class Instance extends MinecraftVersion implements ModManagement {
             releasePlayLater();
         }
         return true;
+    }
+
+    private com.atlauncher.prism.PrismInstance.Spec prismSpec(String loaderType, Integer memory) {
+        com.atlauncher.prism.PrismInstance.Spec spec = com.atlauncher.prism.PrismBridge.spec(launcher.name, id,
+            loaderType, launcher.loaderVersion == null ? null : launcher.loaderVersion.version, memory, getRoot());
+        spec.javaPath = launcher.mcosJavaPath;
+        return spec;
     }
 
     /**
@@ -961,8 +966,10 @@ public class Instance extends MinecraftVersion implements ModManagement {
     private void watchPrismLaunch(com.atlauncher.prism.PrismBridge.Launch launch) {
         javax.swing.JDialog starting = startingDialog();
         Thread watcher = new Thread(() -> {
+            com.atlauncher.prism.PrismBridge.Outcome outcome = null;
             try {
-                switch (launch.waitForGame()) {
+                outcome = launch.waitForGame();
+                switch (outcome) {
                     case STARTED:
                         LogManager.info(launcher.name + " is running (started by Prism Launcher after "
                             + launch.secondsSinceStart() + "s)");
@@ -987,20 +994,39 @@ public class Instance extends MinecraftVersion implements ModManagement {
                             .setType(DialogManager.WARNING).show();
                         break;
                     case FAILED:
-                        javax.swing.SwingUtilities.invokeLater(starting::dispose);
                         LogManager.error("Prism Launcher stopped before " + launcher.name + " started:\n"
                             + launch.detail());
-                        DialogManager.okDialog().setTitle(GetText.tr("The Game Didn't Start"))
-                            .setContent(GetText.tr("Prism Launcher stopped before the game started.") + "\n\n"
-                                + launch.detail())
-                            .setType(DialogManager.ERROR).show();
                         break;
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                return;
             } finally {
                 javax.swing.SwingUtilities.invokeLater(starting::dispose);
                 App.launcher.setMinecraftLaunched(false);
+            }
+
+            // MC OS crash helper: if the game crashed (or never started), say why and fix it
+            try {
+                if (outcome == com.atlauncher.prism.PrismBridge.Outcome.STARTED) {
+                    launch.waitForExit();
+                }
+                if (outcome == com.atlauncher.prism.PrismBridge.Outcome.STARTED
+                    || outcome == com.atlauncher.prism.PrismBridge.Outcome.FAILED) {
+                    com.atlauncher.crash.CrashLogs logs = launch.crashLogs(
+                        outcome == com.atlauncher.prism.PrismBridge.Outcome.FAILED);
+                    if (logs.crashed()) {
+                        LogManager.warn(launcher.name + (logs.didNotStart ? " didn't start" : " crashed")
+                            + "; opening the crash helper");
+                        com.atlauncher.crash.CrashHelper.show(this, logs);
+                    } else {
+                        LogManager.info(launcher.name + " was closed");
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (RuntimeException e) {
+                LogManager.logStackTrace("Crash helper couldn't look at " + launcher.name, e);
             }
         }, "mcos-prism-launch");
         watcher.setDaemon(true);

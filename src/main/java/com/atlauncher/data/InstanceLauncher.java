@@ -67,6 +67,11 @@ public class InstanceLauncher {
     public String javaPath;
     public String javaArguments;
     public String javaRuntimeOverride = null;
+    /**
+     * MC OS: the java program Prism must start this instance with, set by the crash helper when the game needs a
+     * Java that Prism doesn't pick itself. Null lets Prism pick.
+     */
+    public String mcosJavaPath = null;
     public String account;
     public QuickPlay quickPlay = QuickPlay.getDefault();
     public Boolean useJavaProvidedByMinecraft = null;

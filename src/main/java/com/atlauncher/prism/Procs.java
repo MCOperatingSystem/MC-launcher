@@ -99,6 +99,15 @@ final class Procs {
         }
     }
 
+    /** @return the folder the process runs in, or null if it's gone or not ours */
+    static Path cwd(long pid) {
+        try {
+            return Files.readSymbolicLink(PROC.resolve(String.valueOf(pid)).resolve("cwd"));
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
     /** @return the command line's arguments (the program first), empty if it's gone or not ours */
     static String[] cmdline(long pid) {
         return read(pid, "cmdline");
