@@ -4,13 +4,16 @@
 #   mcos-launcher_VERSION_amd64.deb      Debian, Ubuntu, Mint...     Prism inside
 #   MCOS-Launcher-VERSION-x86_64.AppImage  any distro                Prism and Java inside
 # The Arch package and the Flatpak are made in their own jobs of .github/workflows/mcos.yml.
-# Usage: build-packages.sh LAUNCHER_JAR VERSION OUT_DIR   (needs rpmbuild, dpkg-deb, curl)
+# Usage: build-packages.sh LAUNCHER_JAR VERSION OUT_DIR [KINDS]   (needs rpmbuild, dpkg-deb, curl)
+#   KINDS: which to make, from "rpm deb appimage" (default: all three)
 set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 jar=$(readlink -f "$1")
 version=$2
 mkdir -p "$3"
 out=$(readlink -f "$3")
+kinds=" ${4:-rpm deb appimage} "
+want() { [[ "$kinds" == *" $1 "* ]]; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -35,17 +38,26 @@ stage() { # DIR METHOD
 }
 
 # Fedora .rpm
-stage "$work/rpm-root" rpm
-rpmbuild -bb --quiet --define "_topdir $work/rpmbuild" --define "mcosversion $version" \
-    --define "stage $work/rpm-root" "$src/mcos-launcher.spec"
-cp "$work"/rpmbuild/RPMS/*/*.rpm "$out/"
+if want rpm; then
+    stage "$work/rpm-root" rpm
+    rpmbuild -bb --quiet --define "_topdir $work/rpmbuild" --define "mcosversion $version" \
+        --define "stage $work/rpm-root" "$src/mcos-launcher.spec"
+    cp "$work"/rpmbuild/RPMS/*/*.rpm "$out/"
+fi
 
 # Debian .deb
-stage "$work/deb-root" deb
-mkdir -p "$work/deb-root/DEBIAN"
-size=$(du -sk --exclude=DEBIAN "$work/deb-root" | cut -f1)
-sed -e "s|@VERSION@|$version|" -e "s|@SIZE@|$size|" "$src/deb/control.in" > "$work/deb-root/DEBIAN/control"
-dpkg-deb --root-owner-group -Zxz --build "$work/deb-root" "$out/mcos-launcher_${version}_amd64.deb" >/dev/null
+if want deb; then
+    stage "$work/deb-root" deb
+    mkdir -p "$work/deb-root/DEBIAN"
+    size=$(du -sk --exclude=DEBIAN "$work/deb-root" | cut -f1)
+    sed -e "s|@VERSION@|$version|" -e "s|@SIZE@|$size|" "$src/deb/control.in" > "$work/deb-root/DEBIAN/control"
+    dpkg-deb --root-owner-group -Zxz --build "$work/deb-root" "$out/mcos-launcher_${version}_amd64.deb" >/dev/null
+fi
+
+if ! want appimage; then
+    ls -l "$out"
+    exit 0
+fi
 
 # AppImage, with its own Java (Eclipse Temurin 21 JRE) so it needs nothing from the distro
 app="$work/MCOS-Launcher.AppDir"
