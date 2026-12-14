@@ -16,6 +16,7 @@ This changelog only contains the changes that are unreleased. For changes for in
   the game doesn't crash
 - Create Pack: Easy setup installs a ready made pack for what you like to do (building, PvP, technical, survival)
 - Linux packages (rpm, deb, Arch, AppImage, Flatpak) that install Prism Launcher along with the launcher
+- MC OS: Skin tab to change the skin and cape of the Microsoft account you play with
 
 ### Fixes
 
