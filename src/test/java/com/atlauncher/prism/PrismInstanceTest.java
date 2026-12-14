@@ -71,4 +71,33 @@ public class PrismInstanceTest {
         assertTrue(PrismSmokeTest.CRASHED.matcher("#@!@# Game crashed! Crash report saved to: #@!@# x").find());
         assertFalse(PrismSmokeTest.CRASHED.matcher("[Render thread/INFO]: Loading 92 mods").find());
     }
+
+    @Test
+    public void picksAnAccountThatCanPlay() {
+        com.google.gson.JsonObject json = com.google.gson.JsonParser.parseString("{\"accounts\":["
+                + "{\"type\":\"Offline\",\"active\":true,\"profile\":{\"id\":\"off\"}},"
+                + "{\"type\":\"MSA\",\"profile\":{\"id\":\"demo\"},"
+                + "\"entitlement\":{\"ownsMinecraft\":false,\"canPlayMinecraft\":false}},"
+                + "{\"type\":\"MSA\",\"profile\":{\"id\":\"real\"}}],\"formatVersion\":3}")
+                .getAsJsonObject();
+        assertEquals("real", PrismInstall.playableAccount(json));
+        assertEquals(null, PrismInstall.playableAccount(com.google.gson.JsonParser
+                .parseString("{\"accounts\":[{\"type\":\"Offline\",\"profile\":{\"id\":\"off\"}}]}")
+                .getAsJsonObject()));
+    }
+
+    @Test
+    public void answersPrismsSetupQuestions() {
+        Map<String, String> fresh = PrismBridge.noQuestions(Arrays.asList("[General]", "ConfigVersion=1.3"));
+        assertEquals("true", fresh.get("AutomaticJavaDownload"));
+        assertEquals("true", fresh.get("UserAskedAboutAutomaticJavaDownload"));
+        assertEquals("en_US", fresh.get("Language"));
+        assertEquals("system", fresh.get("ApplicationTheme"));
+
+        Map<String, String> chosen = PrismBridge.noQuestions(Arrays.asList("[General]", "Language=de_DE",
+                "ApplicationTheme=dark", "IconTheme=pe_dark", "PastebinURL=https://example.org"));
+        assertFalse(chosen.containsKey("Language"));
+        assertFalse(chosen.containsKey("ApplicationTheme"));
+        assertTrue(chosen.containsKey("PastebinURL"));
+    }
 }

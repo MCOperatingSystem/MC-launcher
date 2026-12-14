@@ -911,10 +911,12 @@ public class Instance extends MinecraftVersion implements ModManagement {
 
         try {
             Integer memory = Optional.ofNullable(this.launcher.maximumMemory).orElse(App.settings.maximumMemory);
-            com.atlauncher.prism.PrismBridge.play(com.atlauncher.prism.PrismBridge.spec(launcher.name, id,
-                loaderType, launcher.loaderVersion == null ? null : launcher.loaderVersion.version, memory,
-                getRoot()), offlineName);
-            LogManager.info("Started " + launcher.name + " in Prism Launcher");
+            com.atlauncher.prism.PrismBridge.Launch launch = com.atlauncher.prism.PrismBridge.play(
+                com.atlauncher.prism.PrismBridge.spec(launcher.name, id, loaderType,
+                    launcher.loaderVersion == null ? null : launcher.loaderVersion.version, memory, getRoot()),
+                offlineName);
+            LogManager.info("Starting " + launcher.name + " in Prism Launcher");
+            watchPrismLaunch(launch);
             this.setLastPlayed(Instant.now());
             this.incrementNumberOfPlays();
             this.save();
@@ -928,6 +930,42 @@ public class Instance extends MinecraftVersion implements ModManagement {
         }
         App.launcher.setMinecraftLaunched(false);
         return true;
+    }
+
+    /**
+     * MC OS: Prism is invisible, so if the game doesn't start this says why instead of nothing happening.
+     */
+    private void watchPrismLaunch(com.atlauncher.prism.PrismBridge.Launch launch) {
+        Thread watcher = new Thread(() -> {
+            try {
+                switch (launch.waitForGame()) {
+                    case STARTED:
+                        LogManager.info(launcher.name + " is running (started by Prism Launcher)");
+                        break;
+                    case NEEDS_ANSWER:
+                        LogManager.error("Prism Launcher was waiting for an answer before starting " + launcher.name
+                            + ":\n" + launch.detail());
+                        DialogManager.okDialog().setTitle(GetText.tr("Prism Launcher Needs You"))
+                            .setContent(GetText.tr("The game couldn't start because Prism Launcher is asking "
+                                + "something (usually to sign in to your Microsoft account again). Prism Launcher "
+                                + "is open now: answer it and the game will start."))
+                            .setType(DialogManager.WARNING).show();
+                        break;
+                    case FAILED:
+                        LogManager.error("Prism Launcher stopped before " + launcher.name + " started:\n"
+                            + launch.detail());
+                        DialogManager.okDialog().setTitle(GetText.tr("The Game Didn't Start"))
+                            .setContent(GetText.tr("Prism Launcher stopped before the game started.") + "\n\n"
+                                + launch.detail())
+                            .setType(DialogManager.ERROR).show();
+                        break;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "mcos-prism-launch");
+        watcher.setDaemon(true);
+        watcher.start();
     }
 
     public boolean launch(boolean offline) {

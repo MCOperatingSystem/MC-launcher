@@ -123,6 +123,7 @@ public final class PrismSmokeTest {
         String id = "mcos-test";
         try {
             prepareRoot();
+            spec.account = prism.playableAccount(); // so Prism never asks which account to use
             PrismInstance.write(root.resolve("instances").resolve(id), spec);
             Path logs = spec.gameDir.resolve("logs");
             Files.deleteIfExists(logs.resolve("latest.log"));
@@ -309,6 +310,7 @@ public final class PrismSmokeTest {
 
         Map<String, String> settings = new LinkedHashMap<>();
         settings.put("InstanceDir", "instances");
+        settings.putAll(PrismBridge.noQuestions(PrismInstance.readLines(prism.dataDir.resolve("prismlauncher.cfg"))));
         settings.put("ShowConsole", "false");
         settings.put("ShowConsoleOnError", "false");
         settings.put("AutoCloseConsole", "false");

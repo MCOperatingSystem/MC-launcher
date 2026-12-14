@@ -50,6 +50,8 @@ public final class PrismInstance {
         public Integer maximumMemory;
         /** The folder the game runs in (mods, saves, options.txt...). */
         public Path gameDir;
+        /** Profile id of the Prism account to play with (so Prism never asks which one), or null. */
+        public String account;
     }
 
     /**
@@ -139,6 +141,10 @@ public final class PrismInstance {
             values.put("OverrideMemory", "true");
             values.put("MaxMemAlloc", String.valueOf(spec.maximumMemory));
             values.put("MinMemAlloc", String.valueOf(Math.min(512, spec.maximumMemory)));
+        }
+        if (spec.account != null) {
+            values.put("UseAccountForInstance", "true");
+            values.put("InstanceAccountId", spec.account);
         }
         Files.write(file, IniFile.set(readLines(file), "General", values));
     }
