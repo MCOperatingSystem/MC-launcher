@@ -60,8 +60,9 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             version=${GITHUB_REF_NAME#v}
           elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
-            # every merge to main is released by itself; the build number keeps package versions going up
-            version=$version.$GITHUB_RUN_NUMBER
+            # every merge to main is released by itself; the build number keeps package versions going up.
+            # +100: the launcher moved here from Kinggregv2/MCOS-launcher, whose last build was .46
+            version=$version.$((GITHUB_RUN_NUMBER + 100))
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           mkdir -p out
