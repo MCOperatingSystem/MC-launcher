@@ -32,7 +32,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /**
- * MC OS: every instance gets Multi Keybinds and Keybind Profiles (github.com/Kinggregv2/multi-keybinds), the build
+ * MC OS: every instance gets Multi Keybinds and Keybind Profiles (github.com/MCOperatingSystem/multi-keybinds), the build
  * made for its Minecraft version and loader. The newest release lists its builds in builds.json:
  *
  * <pre>
@@ -42,7 +42,7 @@ import com.google.gson.JsonParser;
  * </pre>
  */
 public class KeybindBuilds {
-    static final String REPO = "https://github.com/Kinggregv2/multi-keybinds";
+    static final String REPO = "https://github.com/MCOperatingSystem/multi-keybinds";
     static final String MANIFEST = REPO + "/releases/latest/download/builds.json";
 
     public static final class Build {
