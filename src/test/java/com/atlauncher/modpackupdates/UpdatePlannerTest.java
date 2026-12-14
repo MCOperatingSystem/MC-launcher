@@ -181,7 +181,7 @@ public class UpdatePlannerTest {
         assertTrue(added.contains("keybind-profiles-1.2.0+1.21.12-fabric.jar"));
         // Fabric API comes with it
         assertTrue(added.contains("P7dR8mSH-1.21.12.jar"));
-        assertEquals("https://github.com/Kinggregv2/multi-keybinds/releases/download/v1.2.0/"
+        assertEquals("https://github.com/MCOperatingSystem/multi-keybinds/releases/download/v1.2.0/"
                 + "multi-keybinds-1.2.0+1.21.12-fabric.jar", plan.additions.get(0).url);
     }
 
