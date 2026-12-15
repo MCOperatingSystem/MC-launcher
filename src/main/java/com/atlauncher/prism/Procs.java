@@ -128,10 +128,32 @@ final class Procs {
         }
     }
 
+    /** @return the process's working folder, or null if it's gone or not ours */
+    static Path cwd(long pid) {
+        try {
+            return PROC.resolve(String.valueOf(pid)).resolve("cwd").toRealPath();
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    static boolean alive(long pid) {
+        return Files.isDirectory(PROC.resolve(String.valueOf(pid)));
+    }
+
     /** Asks a process to quit (SIGTERM). */
     static void stop(long pid) {
+        signal(pid, "-TERM");
+    }
+
+    /** Ends a process that didn't quit when asked (SIGKILL). */
+    static void kill(long pid) {
+        signal(pid, "-KILL");
+    }
+
+    private static void signal(long pid, String signal) {
         try {
-            new ProcessBuilder("kill", String.valueOf(pid)).start().waitFor();
+            new ProcessBuilder("kill", signal, String.valueOf(pid)).start().waitFor();
         } catch (IOException e) {
             // already gone
         } catch (InterruptedException e) {

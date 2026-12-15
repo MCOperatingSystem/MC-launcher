@@ -142,10 +142,14 @@ public final class PrismBridge {
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(log)).start();
             throw new NeedsSignInException();
         }
+        String id = prismId(spec.gameDir);
+        if (gamePid(id, spec.gameDir) > 0) {
+            throw new AlreadyRunningException();
+        }
         hideWindows(prism);
         stopHiddenPrisms();
         spec.account = prism.playableAccount();
-        String id = mirror(prism, spec);
+        mirror(prism, spec);
 
         List<String> command = new ArrayList<>(prism.command);
         command.addAll(Arrays.asList("--launch", id));
@@ -158,6 +162,39 @@ public final class PrismBridge {
         builder.environment().put("QT_QPA_PLATFORM", "offscreen");
         long started = System.currentTimeMillis();
         return new Launch(prism, id, command, spec.gameDir, builder.start(), started);
+    }
+
+    /** Thrown when this instance's game is already running (Play was pressed again). */
+    public static final class AlreadyRunningException extends IOException {
+        AlreadyRunningException() {
+            super("Minecraft is already running for this instance. Close it first to play again.");
+        }
+    }
+
+    /**
+     * @return the pid of the game started by Prism for this instance (found by its Prism instance folder in the
+     *         command line, or by running in the game folder), or -1 if it isn't running
+     */
+    static long gamePid(String id, Path gameDir) {
+        Path real = null;
+        try {
+            real = gameDir.toRealPath();
+        } catch (IOException e) {
+            // not there yet: only the command line can tell
+        }
+        String marker = "/instances/" + id + "/";
+        for (long pid : Procs.all()) {
+            if (!Launch.isGame(pid)) {
+                continue;
+            }
+            if (String.join(" ", Procs.cmdline(pid)).contains(marker)) {
+                return pid;
+            }
+            if (real != null && real.equals(Procs.cwd(pid))) {
+                return pid;
+            }
+        }
+        return -1;
     }
 
     /** How a launch through Prism went. */
@@ -217,14 +254,12 @@ public final class PrismBridge {
                 if (gameRunning()) {
                     return Outcome.STARTED;
                 }
-                if (!process.isAlive()) {
-                    // another Prism that was already running may have taken the launch over; give it a moment
-                    if (process.exitValue() == 0 && System.currentTimeMillis() - started < 20_000) {
-                        continue;
-                    }
+                if (!process.isAlive() && process.exitValue() != 0) {
                     detail = logTail(prism.logFile(), 15);
                     return Outcome.FAILED;
                 }
+                // exit code 0 without a game: a Prism that was already running took the launch over and is
+                // getting it ready; keep watching (the stall check below still applies)
                 long now = System.currentTimeMillis();
                 if (now - lastCheck < 5_000) {
                     continue; // walking Prism's download folders is the slow part: not every second
@@ -238,6 +273,7 @@ public final class PrismBridge {
                     detail = logTail(prism.logFile(), 15);
                     stopTree(Procs.pid(process));
                     process.destroy();
+                    stopHiddenPrisms(); // in case the launch went to one that was already running
                     showPrism();
                     return Outcome.NEEDS_ANSWER;
                 }
@@ -333,15 +369,11 @@ public final class PrismBridge {
                 // keep looking at the processes
             }
             long pid = Procs.pid(process);
-            if (pid < 0) {
-                return false;
+            if (pid > 0 && Procs.descendants(pid).stream().anyMatch(Launch::isGame)) {
+                return true;
             }
-            for (long child : Procs.descendants(pid)) {
-                if (isGame(child)) {
-                    return true;
-                }
-            }
-            return false;
+            // the game may belong to a Prism that was already running and was handed this launch
+            return gamePid(id, gameDir) > 0;
         }
 
         static boolean isGame(long pid) {
@@ -402,9 +434,27 @@ public final class PrismBridge {
      * question nobody saw). Prism runs once: a new launch would only be handed to the stuck one.
      */
     static void stopHiddenPrisms() {
+        List<Long> stopped = new ArrayList<>();
         for (long pid : Procs.all()) {
             if (isHiddenPrism(pid) && Procs.descendants(pid).stream().noneMatch(Launch::isGame)) {
                 stopTree(pid);
+                stopped.add(pid);
+            }
+        }
+        // a Prism with a window open (even an invisible one) may not quit when asked; it must be gone, or the
+        // new launch is handed to it
+        long until = System.currentTimeMillis() + 3_000;
+        while (stopped.stream().anyMatch(Procs::alive) && System.currentTimeMillis() < until) {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        for (long pid : stopped) {
+            if (Procs.alive(pid)) {
+                Procs.kill(pid);
             }
         }
     }
