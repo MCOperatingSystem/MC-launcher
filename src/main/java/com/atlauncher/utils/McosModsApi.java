@@ -38,6 +38,7 @@ import com.atlauncher.FileSystem;
 import com.atlauncher.Network;
 import com.atlauncher.data.DisableableMod;
 import com.atlauncher.data.ModManagement;
+import com.atlauncher.data.Server;
 import com.atlauncher.data.Type;
 import com.atlauncher.data.mcos.McosMod;
 import com.atlauncher.data.minecraft.loaders.LoaderVersion;
@@ -68,6 +69,9 @@ import okhttp3.Headers;
  * {"mod_version": "1.2.0", "builds": [{"minecraft": "1.21.1", "loader": "fabric",
  *   "files": [{"name": "my-mod-1.2.0+1.21.1-fabric.jar", "sha512": "..."}], "modrinth_requires": ["P7dR8mSH"]}]}
  * </pre>
+ *
+ * builds.json also says where the mod is meant to run: "side": "client", "server" or "both". Servers only list
+ * "server" and "both" mods (a mod that doesn't say is left off servers); game instances list all but "server" ones.
  *
  * Without builds.json the jar names are read instead: NAME-VERSION+MINECRAFT-LOADER.jar.
  */
@@ -158,7 +162,9 @@ public class McosModsApi {
     public static List<McosMod> getModsFor(ModManagement instanceOrServer, String query) {
         List<String> loaders = loadersFor(instanceOrServer);
         String search = query == null ? "" : query.trim().toLowerCase(Locale.ENGLISH);
+        boolean server = instanceOrServer instanceof Server;
         return getMods().stream()
+                .filter(m -> m.isFor(server))
                 .filter(m -> m.findBuild(instanceOrServer.getMinecraftVersion(), loaders) != null)
                 .filter(m -> search.isEmpty() || m.name.toLowerCase(Locale.ENGLISH).contains(search)
                         || (m.description != null && m.description.toLowerCase(Locale.ENGLISH).contains(search)))
@@ -191,6 +197,10 @@ public class McosModsApi {
         Map<String, JsonObject> assets = new HashMap<>();
         for (JsonElement asset : release.getAsJsonArray("assets")) {
             assets.put(string(asset.getAsJsonObject(), "name"), asset.getAsJsonObject());
+        }
+
+        if (buildsJson != null && string(buildsJson, "side") != null) {
+            mod.side = string(buildsJson, "side").toLowerCase(Locale.ENGLISH);
         }
 
         if (buildsJson != null && buildsJson.has("builds")) {

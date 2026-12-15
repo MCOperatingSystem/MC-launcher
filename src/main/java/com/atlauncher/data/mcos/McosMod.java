@@ -34,7 +34,24 @@ public class McosMod {
     public String coverUrl;
     /** tag of the newest release */
     public String version;
+    /**
+     * where the mod is meant to run, from builds.json: "client" (players' games only), "server" (servers only),
+     * "both", or null when the release doesn't say
+     */
+    public String side;
     public List<Build> builds = new ArrayList<>();
+
+    /**
+     * @param server true for a server, false for a game instance
+     * @return whether the mod belongs there. Servers only get mods marked "server" or "both", so client-only mods
+     *         like keybind profiles never land on a server; games get everything but server-only mods.
+     */
+    public boolean isFor(boolean server) {
+        if (server) {
+            return "server".equals(side) || "both".equals(side);
+        }
+        return !"server".equals(side);
+    }
 
     public static class Build {
         public String minecraft;

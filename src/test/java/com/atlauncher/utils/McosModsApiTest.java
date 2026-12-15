@@ -96,6 +96,24 @@ public class McosModsApiTest {
     }
 
     @Test
+    public void keepsClientModsOffServers() {
+        McosMod mod = McosModsApi.fromRelease(REPO, release("x.jar", "builds.json"), JsonParser
+                .parseString("{\"side\": \"Client\", \"builds\": []}").getAsJsonObject());
+        assertEquals("client", mod.side);
+        assertTrue(mod.isFor(false));
+        assertFalse(mod.isFor(true));
+        mod.side = "both";
+        assertTrue(mod.isFor(false));
+        assertTrue(mod.isFor(true));
+        mod.side = "server";
+        assertFalse(mod.isFor(false));
+        assertTrue(mod.isFor(true));
+        mod.side = null; // older releases don't say: games only
+        assertTrue(mod.isFor(false));
+        assertFalse(mod.isFor(true));
+    }
+
+    @Test
     public void findsTheCoverImage() {
         JsonArray files = JsonParser.parseString("[{\"name\": \"README.md\", \"type\": \"file\"},"
                 + "{\"name\": \"Cover Image.PNG\", \"type\": \"file\", \"download_url\": \"https://raw/c.png\"}]")
