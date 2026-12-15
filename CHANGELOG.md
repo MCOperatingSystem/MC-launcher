@@ -18,6 +18,7 @@ This changelog only contains the changes that are unreleased. For changes for in
 - Linux packages (rpm, deb, Arch, AppImage, Flatpak) that install Prism Launcher along with the launcher
 - MC OS: Skin tab to change the skin and cape of the Microsoft account you play with
 - MC OS: mcos-build.json, so the MCOS Store can build the launcher from source (Advanced mode)
+- Easy setup packs are one mod each for now: Axiom (building), VexBot (PvP), Carpet (technical), Jade (survival)
 
 ### Fixes
 
