@@ -1013,6 +1013,9 @@ public class Instance extends MinecraftVersion implements ModManagement {
             try {
                 if (outcome == com.atlauncher.prism.PrismBridge.Outcome.STARTED) {
                     launch.waitForExit();
+                    // Prism should quit with the game; one that didn't (an invisible window kept it) would be
+                    // handed the next Play
+                    com.atlauncher.prism.PrismBridge.stopHiddenPrismsLater();
                 }
                 if (outcome == com.atlauncher.prism.PrismBridge.Outcome.STARTED
                     || outcome == com.atlauncher.prism.PrismBridge.Outcome.FAILED) {
