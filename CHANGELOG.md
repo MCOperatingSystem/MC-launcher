@@ -22,6 +22,7 @@ This changelog only contains the changes that are unreleased. For changes for in
 - MC OS: mcos-build.json, so the MCOS Store can build the launcher from source (Advanced mode)
 - Easy setup packs are one mod each for now: Axiom (building), VexBot (PvP), Carpet (technical), Jade (survival)
 - MC OS: CI checks the store's Build from source on Arch, Fedora and Debian
+- MC OS: no false "Already Running"; a game stuck closing can be ended from the Play dialog
 
 ### Fixes
 
