@@ -923,6 +923,9 @@ public class Instance extends MinecraftVersion implements ModManagement {
             this.setLastPlayed(Instant.now());
             this.incrementNumberOfPlays();
             this.save();
+        } catch (com.atlauncher.prism.PrismBridge.AlreadyRunningException e) {
+            DialogManager.okDialog().setTitle(GetText.tr("Already Running"))
+                .setContent(e.getMessage()).setType(DialogManager.INFO).show();
         } catch (com.atlauncher.prism.PrismBridge.NeedsSignInException e) {
             DialogManager.okDialog().setTitle(GetText.tr("Sign In Once"))
                 .setContent(e.getMessage()).setType(DialogManager.INFO).show();
