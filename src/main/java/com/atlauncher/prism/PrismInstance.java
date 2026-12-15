@@ -52,6 +52,8 @@ public final class PrismInstance {
         public Path gameDir;
         /** Profile id of the Prism account to play with (so Prism never asks which one), or null. */
         public String account;
+        /** The java program to play with, or null to let Prism pick the one Minecraft asks for. */
+        public String javaPath;
     }
 
     /**
@@ -145,6 +147,19 @@ public final class PrismInstance {
         if (spec.account != null) {
             values.put("UseAccountForInstance", "true");
             values.put("InstanceAccountId", spec.account);
+        }
+        // Java: Prism's own pick, unless the launcher's crash helper chose one (a mod needing a newer Java than the
+        // Minecraft version asks for)
+        boolean java = spec.javaPath != null && !spec.javaPath.isEmpty();
+        values.put("OverrideJava", String.valueOf(java));
+        values.put("OverrideJavaLocation", String.valueOf(java));
+        values.put("JavaPath", java ? spec.javaPath : null);
+        values.put("IgnoreJavaCompatibility", java ? "true" : null);
+        // Fabric shows its own error window when mods don't fit together; the launcher's crash helper explains
+        // (and fixes) it instead
+        if ("fabric".equals(spec.loaderType)) {
+            values.put("OverrideJavaArgs", "true");
+            values.put("JvmArgs", "-Dfabric.noGui=true");
         }
         Files.write(file, IniFile.set(readLines(file), "General", values));
     }

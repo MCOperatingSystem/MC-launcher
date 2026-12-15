@@ -52,6 +52,8 @@ public class InstanceSnapshot {
     public String loaderVersion;
     /** The most memory the game may use in MB, if the instance sets its own. */
     public Integer maximumMemory;
+    /** The java program the crash helper chose for the instance, or null. */
+    public String javaPath;
 
     InstanceSnapshot(Path dir, String name, String minecraftVersion, String loaderType, boolean autoUpdate,
             boolean vanilla, List<ContentItem> items) {
@@ -136,6 +138,9 @@ public class InstanceSnapshot {
         snapshot.loaderVersion = loaderVersion;
         if (launcher.has("maximumMemory") && !launcher.get("maximumMemory").isJsonNull()) {
             snapshot.maximumMemory = launcher.get("maximumMemory").getAsInt();
+        }
+        if (launcher.has("mcosJavaPath") && launcher.get("mcosJavaPath").isJsonPrimitive()) {
+            snapshot.javaPath = launcher.get("mcosJavaPath").getAsString();
         }
         return snapshot;
     }

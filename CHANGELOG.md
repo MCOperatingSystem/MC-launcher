@@ -17,6 +17,8 @@ This changelog only contains the changes that are unreleased. For changes for in
 - Create Pack: Easy setup installs a ready made pack for what you like to do (building, PvP, technical, survival)
 - Linux packages (rpm, deb, Arch, AppImage, Flatpak) that install Prism Launcher along with the launcher
 - MC OS: Skin tab to change the skin and cape of the Microsoft account you play with
+- MC OS: crash helper: when the game crashes or won't start, says what broke in plain words, fixes it by itself
+  where it safely can (missing mods, wrong mod versions, loader, Java, memory) and offers to play again
 - MC OS: mcos-build.json, so the MCOS Store can build the launcher from source (Advanced mode)
 
 ### Fixes

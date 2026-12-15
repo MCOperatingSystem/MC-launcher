@@ -66,8 +66,10 @@ public final class PrismBridge {
     }
 
     public static PrismInstance.Spec spec(InstanceSnapshot instance) {
-        return spec(instance.name, instance.minecraftVersion, instance.loaderType, instance.loaderVersion,
-                instance.maximumMemory, instance.dir);
+        PrismInstance.Spec spec = spec(instance.name, instance.minecraftVersion, instance.loaderType,
+                instance.loaderVersion, instance.maximumMemory, instance.dir);
+        spec.javaPath = instance.javaPath;
+        return spec;
     }
 
     /**
@@ -266,6 +268,54 @@ public final class PrismBridge {
                 }
                 Thread.sleep(500);
             }
+        }
+
+        /**
+         * After {@link Outcome#STARTED}: waits until the game has closed (crashed or quit). Blocks: call it off the
+         * UI thread.
+         */
+        public void waitForExit() throws InterruptedException {
+            Path game;
+            try {
+                game = gameDir.toRealPath();
+            } catch (IOException e) {
+                game = gameDir.toAbsolutePath();
+            }
+            boolean seen = false;
+            int goneChecks = 0;
+            while (true) {
+                Thread.sleep(2_000);
+                boolean running = gameProcessIn(game);
+                seen |= running;
+                if (running) {
+                    goneChecks = 0;
+                    continue;
+                }
+                // the game is found by the folder it runs in; if it never was, Prism's own process is all there is
+                if (seen ? ++goneChecks >= 2 : !process.isAlive()) {
+                    return;
+                }
+            }
+        }
+
+        private static boolean gameProcessIn(Path game) {
+            for (long pid : Procs.all()) {
+                if (game.equals(Procs.cwd(pid)) && isGame(pid)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * @param didNotStart Prism stopped before the game started ({@link Outcome#FAILED})
+         * @return what this run left behind: crash report, logs
+         */
+        public com.atlauncher.crash.CrashLogs crashLogs(boolean didNotStart) {
+            com.atlauncher.crash.CrashLogs logs = com.atlauncher.crash.CrashLogs.collect(gameDir, started,
+                    prism.logFile());
+            logs.didNotStart = didNotStart;
+            return logs;
         }
 
         /** @return seconds since Play */
