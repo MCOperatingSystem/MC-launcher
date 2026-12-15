@@ -12,8 +12,10 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$root"
 
-# Gradle and the build want Java 17 (the toolchain in build.gradle); use it even if the default Java is newer
-for jdk in /usr/lib/jvm/java-17-openjdk* /usr/lib/jvm/java-17* /usr/lib/jvm/temurin-17*; do
+# Gradle runs on Java 17 or 21 (not newer); the build itself uses a Java 17 toolchain, which Gradle finds or
+# downloads by itself. Distros now ship 21 (17 is gone from Debian 13 and newer Fedora), so prefer 17, then 21.
+for jdk in /usr/lib/jvm/java-17-openjdk* /usr/lib/jvm/java-17* /usr/lib/jvm/temurin-17* \
+    /usr/lib/jvm/java-21-openjdk* /usr/lib/jvm/java-21* /usr/lib/jvm/temurin-21*; do
     if [ -x "$jdk/bin/javac" ]; then
         export JAVA_HOME=$jdk
         break
