@@ -5,8 +5,9 @@
       "curl"
     ],
     "rpm": [
-      "java-21-openjdk-devel",
-      "curl"
+      "curl",
+      "tar",
+      "gzip"
     ],
     "deb": [
       "openjdk-21-jdk-headless",
