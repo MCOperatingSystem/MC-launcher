@@ -103,4 +103,23 @@ public class McosModsApiTest {
         assertEquals("https://raw/c.png", McosModsApi.findCover(files));
         assertNull(McosModsApi.findCover(new JsonArray()));
     }
+
+    @Test
+    public void parallelKeepsOrderAndDropsEmptyAnswers() {
+        java.util.List<McosMod> mods = McosModsApi.parallel(Arrays.asList("a", "skip", "b", "boom", "c"), name -> {
+            if (name.equals("boom")) {
+                throw new IllegalStateException("odd repository");
+            }
+            if (name.equals("skip")) {
+                return null;
+            }
+            McosMod mod = new McosMod();
+            mod.name = name;
+            return mod;
+        });
+        assertEquals(3, mods.size());
+        assertEquals("a", mods.get(0).name);
+        assertEquals("b", mods.get(1).name);
+        assertEquals("c", mods.get(2).name);
+    }
 }
