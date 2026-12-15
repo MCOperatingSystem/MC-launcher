@@ -50,55 +50,40 @@
         {
             "id": "building",
             "name": "Building",
-            "description": "WorldEdit and Litematica for big builds, plus performance mods.",
+            "description": "Axiom for fast building and editing, plus performance mods.",
             "category": "building",
             "priority": 1,
             "loader": "fabric",
             "mods": [
-                { "id": "1u6JkXh5", "name": "WorldEdit" },
-                { "id": "bEpr0Arc", "name": "Litematica" }
-            ]
-        },
-        {
-            "id": "building-lite",
-            "name": "Building (without WorldEdit)",
-            "description": "Litematica for big builds, plus performance mods.",
-            "category": "building",
-            "priority": 2,
-            "loader": "fabric",
-            "mods": [
-                { "id": "bEpr0Arc", "name": "Litematica" }
+                { "id": "N6n5dqoA", "name": "Axiom" }
             ]
         },
         {
             "id": "pvp",
             "name": "PvP",
-            "description": "High frame rate and zoom for fighting.",
+            "description": "VexBot practice bots to fight, plus performance mods.",
             "category": "pvp",
             "priority": 1,
             "loader": "fabric",
             "mods": [
-                { "id": "w7ThoJFB", "name": "Zoomify" }
+                { "id": "EPgNYyCG", "name": "VexBot" }
             ]
         },
         {
             "id": "technical",
             "name": "Technical Minecraft",
-            "description": "Carpet, Tweakeroo, MiniHUD and Litematica.",
+            "description": "Carpet for redstone, farms and game rules, plus performance mods.",
             "category": "technical",
             "priority": 1,
             "loader": "fabric",
             "mods": [
-                { "id": "TQTTVgYE", "name": "Carpet" },
-                { "id": "t5wuYk45", "name": "Tweakeroo" },
-                { "id": "UMxybHE8", "name": "MiniHUD" },
-                { "id": "bEpr0Arc", "name": "Litematica" }
+                { "id": "TQTTVgYE", "name": "Carpet" }
             ]
         },
         {
             "id": "survival",
             "name": "Survival",
-            "description": "Minimap, world map, block info and food info.",
+            "description": "Jade shows what you're looking at, plus minimap, world map and food info.",
             "category": "survival",
             "priority": 1,
             "loader": "fabric",
