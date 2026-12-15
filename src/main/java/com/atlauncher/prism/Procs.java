@@ -128,6 +128,17 @@ final class Procs {
         }
     }
 
+    /** @return if the process has ended but its parent hasn't collected it yet */
+    static boolean zombie(long pid) {
+        try {
+            String stat = new String(Files.readAllBytes(PROC.resolve(String.valueOf(pid)).resolve("stat")),
+                    StandardCharsets.UTF_8);
+            return stat.substring(stat.lastIndexOf(')') + 2).startsWith("Z");
+        } catch (IOException | RuntimeException e) {
+            return true; // gone
+        }
+    }
+
     static boolean alive(long pid) {
         return Files.isDirectory(PROC.resolve(String.valueOf(pid)));
     }

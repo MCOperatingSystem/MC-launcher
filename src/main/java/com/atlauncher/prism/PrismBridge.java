@@ -143,8 +143,9 @@ public final class PrismBridge {
             throw new NeedsSignInException();
         }
         String id = prismId(spec.gameDir);
-        if (gamePid(id, spec.gameDir) > 0) {
-            throw new AlreadyRunningException();
+        long running = gamePid(id, spec.gameDir);
+        if (running > 0) {
+            throw new AlreadyRunningException(running);
         }
         hideWindows(prism);
         stopHiddenPrisms();
@@ -170,9 +171,19 @@ public final class PrismBridge {
 
     /** Thrown when this instance's game is already running (Play was pressed again). */
     public static final class AlreadyRunningException extends IOException {
-        AlreadyRunningException() {
-            super("Minecraft is already running for this instance. Close it first to play again.");
+        /** The game's process. */
+        public final long pid;
+
+        AlreadyRunningException(long pid) {
+            super("Minecraft is still running for this instance (pid " + pid + ").");
+            this.pid = pid;
         }
+    }
+
+    /** Ends a game that's still running (often one stuck while closing, with no window left). */
+    public static void stopGame(long pid) {
+        stopTree(pid);
+        stopHiddenPrisms();
     }
 
     /**
@@ -188,10 +199,12 @@ public final class PrismBridge {
         }
         String marker = "/instances/" + id + "/";
         for (long pid : Procs.all()) {
-            if (!Launch.isGame(pid)) {
+            // only a game Prism started (its launch entry point), and not one that already ended (zombie)
+            String cmdline = String.join(" ", Procs.cmdline(pid));
+            if (!cmdline.contains("org.prismlauncher.EntryPoint") || Procs.zombie(pid)) {
                 continue;
             }
-            if (String.join(" ", Procs.cmdline(pid)).contains(marker)) {
+            if (cmdline.contains(marker)) {
                 return pid;
             }
             if (real != null && real.equals(Procs.cwd(pid))) {

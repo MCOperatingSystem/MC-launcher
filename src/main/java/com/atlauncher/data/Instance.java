@@ -913,8 +913,23 @@ public class Instance extends MinecraftVersion implements ModManagement {
 
         try {
             Integer memory = Optional.ofNullable(this.launcher.maximumMemory).orElse(App.settings.maximumMemory);
-            com.atlauncher.prism.PrismBridge.Launch launch = com.atlauncher.prism.PrismBridge.play(
-                prismSpec(loaderType, memory), offlineName);
+            com.atlauncher.prism.PrismBridge.Launch launch;
+            try {
+                launch = com.atlauncher.prism.PrismBridge.play(prismSpec(loaderType, memory), offlineName);
+            } catch (com.atlauncher.prism.PrismBridge.AlreadyRunningException e) {
+                // usually a game that's stuck closing (no window left): offer to end it instead of blocking Play
+                int ret = DialogManager.yesNoDialog().setTitle(GetText.tr("Minecraft Is Still Running"))
+                    .setContent(GetText.tr("Minecraft is still running for this instance, maybe without a "
+                        + "window (stuck while closing). Close it and start again?"))
+                    .setType(DialogManager.QUESTION).show();
+                if (ret != 0) {
+                    releasePlayLater();
+                    return true;
+                }
+                LogManager.info("Ending " + launcher.name + "'s old game (pid " + e.pid + ") to play again");
+                com.atlauncher.prism.PrismBridge.stopGame(e.pid);
+                launch = com.atlauncher.prism.PrismBridge.play(prismSpec(loaderType, memory), offlineName);
+            }
             LogManager.info("Starting " + launcher.name + " in Prism Launcher");
             watchPrismLaunch(launch);
             watching = true;
@@ -922,8 +937,9 @@ public class Instance extends MinecraftVersion implements ModManagement {
             this.incrementNumberOfPlays();
             this.save();
         } catch (com.atlauncher.prism.PrismBridge.AlreadyRunningException e) {
-            DialogManager.okDialog().setTitle(GetText.tr("Already Running"))
-                .setContent(e.getMessage()).setType(DialogManager.INFO).show();
+            DialogManager.okDialog().setTitle(GetText.tr("Minecraft Is Still Running"))
+                .setContent(GetText.tr("The old game couldn't be closed. Restart the computer, then press Play."))
+                .setType(DialogManager.ERROR).show();
         } catch (com.atlauncher.prism.PrismBridge.NeedsSignInException e) {
             DialogManager.okDialog().setTitle(GetText.tr("Sign In Once"))
                 .setContent(e.getMessage()).setType(DialogManager.INFO).show();
