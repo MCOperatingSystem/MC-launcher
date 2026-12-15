@@ -128,15 +128,6 @@ final class Procs {
         }
     }
 
-    /** @return the process's working folder, or null if it's gone or not ours */
-    static Path cwd(long pid) {
-        try {
-            return PROC.resolve(String.valueOf(pid)).resolve("cwd").toRealPath();
-        } catch (IOException | RuntimeException e) {
-            return null;
-        }
-    }
-
     static boolean alive(long pid) {
         return Files.isDirectory(PROC.resolve(String.valueOf(pid)));
     }

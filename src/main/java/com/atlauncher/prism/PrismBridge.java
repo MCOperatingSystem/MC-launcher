@@ -156,12 +156,16 @@ public final class PrismBridge {
         if (offlineName != null && !offlineName.isEmpty()) {
             command.addAll(Arrays.asList("--offline", offlineName));
         }
+        long started = System.currentTimeMillis();
+        return new Launch(prism, id, command, spec.gameDir, startHidden(command, prism), started);
+    }
+
+    static Process startHidden(List<String> command, PrismInstall prism) throws IOException {
         ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.appendTo(log));
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(prism.dataDir.resolve("mcos-play.log").toFile()));
         // Prism's windows and dialogs go nowhere; the game itself uses GLFW, which this doesn't touch
         builder.environment().put("QT_QPA_PLATFORM", "offscreen");
-        long started = System.currentTimeMillis();
-        return new Launch(prism, id, command, spec.gameDir, builder.start(), started);
+        return builder.start();
     }
 
     /** Thrown when this instance's game is already running (Play was pressed again). */
@@ -223,9 +227,10 @@ public final class PrismBridge {
         private final String id;
         private final List<String> command;
         private final Path gameDir;
-        private final Process process;
+        private Process process;
         private final long started;
         private String detail = "";
+        private boolean retried;
 
         Launch(PrismInstall prism, String id, List<String> command, Path gameDir, Process process, long started) {
             this.prism = prism;
@@ -255,6 +260,19 @@ public final class PrismBridge {
                     return Outcome.STARTED;
                 }
                 if (!process.isAlive() && process.exitValue() != 0) {
+                    // "Unable to redirect command to already running instance": another Prism (Prism runs once per
+                    // data folder) got the launch but didn't take it. Stop the hidden ones and try once more.
+                    if (!retried && System.currentTimeMillis() - started < 30_000) {
+                        retried = true;
+                        stopHiddenPrisms();
+                        try {
+                            process = startHidden(command, prism);
+                            lastActivity = System.currentTimeMillis();
+                            continue;
+                        } catch (IOException e) {
+                            // report what failed below
+                        }
+                    }
                     detail = logTail(prism.logFile(), 15);
                     return Outcome.FAILED;
                 }
@@ -433,18 +451,32 @@ public final class PrismBridge {
      * Stops Prisms that an earlier Play started out of sight and that are still running without a game (stuck on a
      * question nobody saw). Prism runs once: a new launch would only be handed to the stuck one.
      */
+    /** After the game closed: gives Prism a few seconds to quit by itself, then stops any hidden one left. */
+    public static void stopHiddenPrismsLater() throws InterruptedException {
+        Thread.sleep(5_000);
+        stopHiddenPrisms();
+    }
+
     static void stopHiddenPrisms() {
-        List<Long> stopped = new ArrayList<>();
         for (long pid : Procs.all()) {
             if (isHiddenPrism(pid) && Procs.descendants(pid).stream().noneMatch(Launch::isGame)) {
                 stopTree(pid);
-                stopped.add(pid);
             }
         }
-        // a Prism with a window open (even an invisible one) may not quit when asked; it must be gone, or the
-        // new launch is handed to it
+    }
+
+    /** Stops a process and everything it started; what doesn't quit within 3 seconds is killed. */
+    static void stopTree(long pid) {
+        if (pid < 0) {
+            return;
+        }
+        List<Long> all = new ArrayList<>(Procs.descendants(pid));
+        all.add(pid);
+        for (long p : all) {
+            Procs.stop(p);
+        }
         long until = System.currentTimeMillis() + 3_000;
-        while (stopped.stream().anyMatch(Procs::alive) && System.currentTimeMillis() < until) {
+        while (all.stream().anyMatch(Procs::alive) && System.currentTimeMillis() < until) {
             try {
                 Thread.sleep(100);
             } catch (InterruptedException e) {
@@ -452,38 +484,36 @@ public final class PrismBridge {
                 break;
             }
         }
-        for (long pid : stopped) {
-            if (Procs.alive(pid)) {
-                Procs.kill(pid);
+        for (long p : all) {
+            if (Procs.alive(p)) {
+                Procs.kill(p);
             }
         }
     }
 
-    /** Stops a process and everything it started. */
-    static void stopTree(long pid) {
-        if (pid < 0) {
-            return;
-        }
-        for (long child : Procs.descendants(pid)) {
-            Procs.stop(child);
-        }
-        Procs.stop(pid);
-    }
-
     private static boolean isHiddenPrism(long pid) {
         String cmdline = String.join(" ", Procs.cmdline(pid));
-        if (!cmdline.toLowerCase(Locale.ENGLISH).contains("prismlauncher") || !cmdline.contains("--launch")
-                || cmdline.contains("--dir")) {
+        // every Prism this launcher starts out of sight (Play, the Skin tab's account refresh...): Prism runs once
+        // per data folder, so a leftover one would be handed the next launch
+        if (!cmdline.toLowerCase(Locale.ENGLISH).contains("prismlauncher") || cmdline.contains("--dir")) {
             return false; // --dir: the Minecraft updater's test runs, which stop themselves
         }
         return Arrays.asList(Procs.environ(pid)).contains("QT_QPA_PLATFORM=offscreen");
     }
+
+    /** Lines Prism logs because its windows go nowhere: never a reason for anything. */
+    public static final java.util.regex.Pattern QT_NOISE = java.util.regex.Pattern.compile(
+            "This plugin does not support|QLayout: Attempting to add|Component list save performed|"
+                    + "dlopen\\(\\) failed|propagateSizeHints|i18n\\.prismlauncher\\.org|Translations Index");
 
     static String logTail(Path file, int lines) {
         try {
             List<String> all = Files.readAllLines(file, java.nio.charset.StandardCharsets.UTF_8);
             List<String> useful = new ArrayList<>();
             for (String line : all) {
+                if (QT_NOISE.matcher(line).find()) {
+                    continue;
+                }
                 if (line.contains("Critical") || line.contains("Warning") || line.contains("rror")
                         || line.contains("ailed")) {
                     useful.add(line.trim());

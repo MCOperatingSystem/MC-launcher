@@ -126,6 +126,13 @@ public final class CrashDiagnosis {
                 add(found, problem);
             }
         }
+        if (found.isEmpty() && logs.didNotStart && logs.latestLog == null && logs.crashReport == null) {
+            // the game never ran: Prism's own log is all there is, and its window noise is no reason
+            Problem stopped = new Problem(Problem.Kind.PRISM_STOPPED);
+            stopped.detail = prismReason(logs.prismLog);
+            found.add(stopped);
+            return found;
+        }
         if (found.isEmpty() && logs.crashed()) {
             Problem unknown = new Problem(Problem.Kind.UNKNOWN);
             unknown.detail = summary(logs);
@@ -379,9 +386,29 @@ public final class CrashDiagnosis {
             }
         }
         if (out.length() == 0 && logs.didNotStart && logs.prismLog != null) {
-            out.append(CrashLogs.tail(logs.prismLog, 5).trim());
+            out.append(prismReason(logs.prismLog));
         }
         return out.toString();
+    }
+
+    /** The last few lines of Prism's log that say something (errors, warnings), without its window noise. */
+    static String prismReason(String prismLog) {
+        List<String> useful = new java.util.ArrayList<>();
+        if (prismLog != null) {
+            for (String line : prismLog.split("\n")) {
+                if (com.atlauncher.prism.PrismBridge.QT_NOISE.matcher(line).find()) {
+                    continue;
+                }
+                if (line.contains("Critical") || line.contains("Warning") || line.contains("rror")
+                        || line.contains("ailed")) {
+                    useful.add(line.trim());
+                }
+            }
+        }
+        if (useful.isEmpty()) {
+            return "Its log doesn't say why. Press Play again; if it keeps happening, restart the computer.";
+        }
+        return String.join("\n", useful.subList(Math.max(0, useful.size() - 5), useful.size()));
     }
 
     private static String nameOf(List<ModJar> mods, String id) {

@@ -28,6 +28,7 @@ This changelog only contains the changes that are unreleased. For changes for in
 - MC OS: Play can be pressed again after a game started through Prism (it stayed dead until a restart)
 - MC OS: Play shows a "Starting" window until the game window is up
 - MC OS: no more false "The Game Didn't Start" when Prism was already running; Play says when the game is already open
+- MC OS: Play no longer goes to a leftover hidden Prism (stuck "Getting Minecraft ready", "didn't start" with only Prism window noise)
 
 ### Misc
 

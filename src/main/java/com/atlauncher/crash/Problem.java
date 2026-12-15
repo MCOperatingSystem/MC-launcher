@@ -51,6 +51,8 @@ public final class Problem {
         GRAPHICS,
         /** Downloading the game or its files failed. */
         NO_INTERNET,
+        /** Prism Launcher stopped before the game started, for no known reason. */
+        PRISM_STOPPED,
         /** Something else: the crash's own description. */
         UNKNOWN
     }
@@ -131,6 +133,8 @@ public final class Problem {
                 return "The graphics driver couldn't run Minecraft.";
             case NO_INTERNET:
                 return "Minecraft's files couldn't be downloaded.";
+            case PRISM_STOPPED:
+                return "Prism Launcher stopped before the game started.";
             default:
                 return "Minecraft crashed.";
         }
