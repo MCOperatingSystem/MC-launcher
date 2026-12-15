@@ -13,6 +13,48 @@ on:
     branches: ['**']
     tags: ['v*']
   pull_request:
+
+  # The MCOS Store's "Build from source" (mcos-build.json): installs the deps it lists for each system and
+  # runs its build script as a normal user, like the store does on a player's computer
+  from-source:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: pacman
+            image: archlinux:latest
+          - system: rpm
+            image: fedora:latest
+          - system: deb
+            image: debian:trixie
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install what mcos-build.json lists (plus the store's own build tools)
+        run: |
+          case ${{ matrix.system }} in
+            pacman) pacman -Syu --noconfirm --needed base-devel git jq ;;
+            rpm) dnf -y install rpm-build git jq findutils ;;
+            deb) apt-get update -qq && apt-get install -y -qq dpkg-dev git jq ;;
+          esac
+      - uses: actions/checkout@v4
+      - name: Deps
+        run: |
+          deps=$(jq -r '.deps["${{ matrix.system }}"][]' mcos-build.json)
+          case ${{ matrix.system }} in
+            pacman) pacman -S --noconfirm --needed $deps ;;
+            rpm) dnf -y install $deps ;;
+            deb) apt-get install -y -qq $deps ;;
+          esac
+      - name: Build as a normal user
+        run: |
+          useradd -m builder
+          chown -R builder .
+          build=$(jq -r .build mcos-build.json)
+          su builder -c "MCOS_SYSTEM=${{ matrix.system }} MCOS_VERSION=9.9.9 MCOS_OUT=/tmp/mcos-out ./$build"
+          ls -l /tmp/mcos-out
   release:
     types: [published]  # a release made on GitHub's website (it makes the v* tag)
   workflow_dispatch:
