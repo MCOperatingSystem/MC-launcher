@@ -27,6 +27,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -74,12 +80,14 @@ import okhttp3.Headers;
 public class McosModsApi {
     public static final String ORGANISATION = "MCOperatingSystem";
     private static final String API = "https://api.github.com";
+    // the MC OS Store's list of the organisation's apps and mods (Kinggregv2/MCOS-store, .github/workflows/index.yml)
+    static final String INDEX_URL = "https://raw.githubusercontent.com/Kinggregv2/MCOS-store/index/index.json";
     private static final Pattern JAR_NAME = Pattern.compile("^.+?-[^-+]+\\+(.+)-([A-Za-z]+)\\.jar$");
     private static final String[] COVER_NAMES = { "cover image", "cover-image", "cover_image", "coverimage" };
     private static final String[] COVER_EXTENSIONS = { ".png", ".jpg", ".jpeg", ".webp" };
 
-    // GitHub lets the launcher make 60 requests an hour, so the list is kept for the launcher's run (and the HTTP
-    // cache turns repeat requests into "not modified" answers, which don't count)
+    // the list is kept for 10 minutes; GitHub's API (the fallback) allows 60 requests an hour, and the HTTP cache
+    // turns repeat requests into "not modified" answers, which don't count
     private static List<McosMod> cachedMods = null;
     private static long cachedAt = 0;
     private static final long CACHE_MILLIS = 10 * 60 * 1000;
@@ -100,14 +108,82 @@ public class McosModsApi {
             return cachedMods;
         }
 
-        List<McosMod> mods = new ArrayList<>();
+        List<McosMod> mods = fromIndex();
+        if (mods == null) {
+            mods = fromApi();
+        }
+        if (mods == null) {
+            return cachedMods != null ? cachedMods : new ArrayList<>(); // offline or rate limited
+        }
+
+        mods.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
+        cachedMods = Collections.unmodifiableList(mods);
+        cachedAt = System.currentTimeMillis();
+        return cachedMods;
+    }
+
+    /**
+     * The quick way: the MC OS Store's list of the organisation, one file made every 10 minutes by the store's CI
+     * (with each mod's release and builds.json in it). raw.githubusercontent.com has no 60-an-hour limit.
+     *
+     * @return the mods, or null when the file can't be had
+     */
+    static List<McosMod> fromIndex() {
+        JsonObject index = NetworkClient.getCached(INDEX_URL, JsonObject.class,
+                new CacheControl.Builder().noCache().build());
+        if (index == null || !index.has("mods") || !index.get("mods").isJsonArray()) {
+            return null;
+        }
+
+        List<JsonObject> items = new ArrayList<>();
+        for (String key : new String[] { "mods", "launcher_mods" }) {
+            if (index.has(key) && index.get(key).isJsonArray()) {
+                index.getAsJsonArray(key).forEach(e -> {
+                    if (e.isJsonObject()) {
+                        items.add(e.getAsJsonObject());
+                    }
+                });
+            }
+        }
+
+        return parallel(items, item -> {
+            JsonObject release = item.has("release") && item.get("release").isJsonObject()
+                    ? item.getAsJsonObject("release")
+                    : null;
+            if (release == null || !release.has("assets")
+                    || strings(item.getAsJsonArray("topics")).contains("mcos-hidden")) {
+                return null;
+            }
+            JsonObject buildsJson = null;
+            if (item.has("builds_json") && item.get("builds_json").isJsonObject()
+                    && Objects.equals(string(item, "builds_tag"), string(release, "tag_name"))) {
+                buildsJson = item.getAsJsonObject("builds_json");
+            } else {
+                buildsJson = downloadBuildsJson(release); // made before the newest release
+            }
+            McosMod mod = fromRelease(item, release, buildsJson);
+            if (mod.builds.isEmpty()) {
+                return null;
+            }
+            mod.coverUrl = string(item, "cover_url");
+            return mod;
+        });
+    }
+
+    /**
+     * The slow way, when the store's list can't be had: GitHub's API, a few questions for each repository (asked at
+     * the same time).
+     *
+     * @return the mods, or null when GitHub can't be reached
+     */
+    static List<McosMod> fromApi() {
         List<JsonObject> repos = new ArrayList<>();
         for (int page = 1; page <= 10; page++) {
             JsonArray pageOfRepos = get(String.format("%s/orgs/%s/repos?per_page=100&page=%d", API, ORGANISATION,
                     page), JsonArray.class);
             if (pageOfRepos == null) {
                 if (page == 1) {
-                    return mods; // offline or rate limited: don't keep the empty list
+                    return null;
                 }
                 break;
             }
@@ -117,39 +193,76 @@ public class McosModsApi {
             }
         }
 
-        for (JsonObject repo : repos) {
+        return parallel(repos, repo -> {
             List<String> topics = strings(repo.getAsJsonArray("topics"));
             if (bool(repo, "archived") || bool(repo, "disabled") || topics.contains("mcos-hidden")) {
-                continue;
+                return null;
             }
 
             String fullName = string(repo, "full_name");
             JsonObject release = get(String.format("%s/repos/%s/releases/latest", API, fullName), JsonObject.class);
             if (release == null || !isMod(release, topics)) {
-                continue;
+                return null;
             }
 
-            JsonObject buildsJson = null;
-            for (JsonElement asset : release.getAsJsonArray("assets")) {
-                if ("builds.json".equals(string(asset.getAsJsonObject(), "name"))) {
-                    buildsJson = get(string(asset.getAsJsonObject(), "browser_download_url"), JsonObject.class);
-                }
-            }
-
-            McosMod mod = fromRelease(repo, release, buildsJson);
+            McosMod mod = fromRelease(repo, release, downloadBuildsJson(release));
             if (mod.builds.isEmpty()) {
-                continue;
+                return null;
             }
 
             JsonArray files = get(String.format("%s/repos/%s/contents", API, fullName), JsonArray.class);
             mod.coverUrl = findCover(files);
-            mods.add(mod);
-        }
+            return mod;
+        });
+    }
 
-        mods.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
-        cachedMods = Collections.unmodifiableList(mods);
-        cachedAt = System.currentTimeMillis();
-        return cachedMods;
+    private static JsonObject downloadBuildsJson(JsonObject release) {
+        for (JsonElement asset : release.getAsJsonArray("assets")) {
+            if ("builds.json".equals(string(asset.getAsJsonObject(), "name"))) {
+                return get(string(asset.getAsJsonObject(), "browser_download_url"), JsonObject.class);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Runs work for every item at the same time (a few at once) and keeps the answers that aren't null, in order.
+     */
+    static <T> List<McosMod> parallel(List<T> items, Function<T, McosMod> work) {
+        List<McosMod> mods = new ArrayList<>();
+        if (items.isEmpty()) {
+            return mods;
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(8, items.size()));
+        try {
+            List<Future<McosMod>> futures = new ArrayList<>();
+            for (T item : items) {
+                futures.add(pool.submit(() -> {
+                    try {
+                        return work.apply(item);
+                    } catch (RuntimeException e) {
+                        LogManager.logStackTrace("Failed to read an MC OS mod", e); // one odd repo mustn't hide the rest
+                        return null;
+                    }
+                }));
+            }
+            for (Future<McosMod> future : futures) {
+                try {
+                    McosMod mod = future.get();
+                    if (mod != null) {
+                        mods.add(mod);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                } catch (ExecutionException e) {
+                    LogManager.logStackTrace(e);
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        return mods;
     }
 
     /**
