@@ -86,11 +86,14 @@ public class McosModsApi {
     private static final String[] COVER_NAMES = { "cover image", "cover-image", "cover_image", "coverimage" };
     private static final String[] COVER_EXTENSIONS = { ".png", ".jpg", ".jpeg", ".webp" };
 
-    // the list is kept for 10 minutes; GitHub's API (the fallback) allows 60 requests an hour, and the HTTP cache
-    // turns repeat requests into "not modified" answers, which don't count
+    // the store's list is kept for 2 minutes (it's refreshed within about 2 minutes of a new release, and
+    // raw.githubusercontent.com has no limit); a list from GitHub's API (the fallback, 60 requests an hour) is
+    // kept for 10. The HTTP cache turns repeat requests into "not modified" answers, which don't count
     private static List<McosMod> cachedMods = null;
     private static long cachedAt = 0;
-    private static final long CACHE_MILLIS = 10 * 60 * 1000;
+    private static long cacheMillis = 0;
+    private static final long INDEX_CACHE_MILLIS = 2 * 60 * 1000;
+    private static final long API_CACHE_MILLIS = 10 * 60 * 1000;
 
     private static Headers headers() {
         return Headers.of("Accept", "application/vnd.github+json", "X-GitHub-Api-Version", "2022-11-28");
@@ -104,13 +107,15 @@ public class McosModsApi {
      * @return every mod in the organisation, or an empty list when GitHub can't be reached
      */
     public static synchronized List<McosMod> getMods() {
-        if (cachedMods != null && System.currentTimeMillis() - cachedAt < CACHE_MILLIS) {
+        if (cachedMods != null && System.currentTimeMillis() - cachedAt < cacheMillis) {
             return cachedMods;
         }
 
         List<McosMod> mods = fromIndex();
+        long keepFor = INDEX_CACHE_MILLIS;
         if (mods == null) {
             mods = fromApi();
+            keepFor = API_CACHE_MILLIS;
         }
         if (mods == null) {
             return cachedMods != null ? cachedMods : new ArrayList<>(); // offline or rate limited
@@ -119,6 +124,7 @@ public class McosModsApi {
         mods.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
         cachedMods = Collections.unmodifiableList(mods);
         cachedAt = System.currentTimeMillis();
+        cacheMillis = keepFor;
         return cachedMods;
     }
 

@@ -23,6 +23,7 @@ This changelog only contains the changes that are unreleased. For changes for in
 - Easy setup packs are one mod each for now: Axiom (building), VexBot (PvP), Carpet (technical), Jade (survival)
 - MC OS: CI checks the store's Build from source on Arch, Fedora and Debian
 - MC OS: no false "Already Running"; a game stuck closing can be ended from the Play dialog
+- MC OS: new MC OS mod releases show up in Add Mods within a couple of minutes (shorter list cache)
 
 ### Fixes
 
