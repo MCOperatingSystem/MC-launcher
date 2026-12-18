@@ -41,8 +41,6 @@ public final class CrashLogs {
                     + "Could not find required mod:|Mod resolution failed|Exception in thread \"main\"|"
                     + "Could not reserve enough space for object heap|UnsupportedClassVersionError|"
                     + "Error occurred during initialization of VM|Failed to create the GLFW window");
-    private static final Pattern ERROR_LINE = Pattern.compile("/(ERROR|FATAL)\\]|Exception|^\\s+at ",
-            Pattern.MULTILINE);
 
     public String crashReport;
     public Path crashReportFile;
@@ -78,11 +76,36 @@ public final class CrashLogs {
         return logs;
     }
 
+    /** Lines that only show up when the game itself crashed, whatever happened after. */
+    private static final Pattern GAME_CRASHED = Pattern.compile(
+            "#@!@# Game crashed!|Game crashed! Crash report saved to|---- Minecraft Crash Report ----");
+    /** A log entry line: "[12:00:00] [Render thread/INFO]: ..." */
+    private static final Pattern ENTRY = Pattern.compile("^(?:\\[[^\\]]*\\] )?\\[[^\\]]*/(\\w+)\\]");
+
     /**
-     * @return if this run ended in a crash (rather than the player quitting)
+     * @return if this run ended in a crash (rather than the player quitting, or the game being closed some other
+     *         way)
      */
     public boolean crashed() {
-        if (didNotStart || crashReport != null || javaCrash != null) {
+        boolean stopped = latestLog != null && latestLog.contains("Stopping!");
+        if (didNotStart) {
+            // Prism gave up, but this run's log shows the game did start and was closed normally
+            return !stopped;
+        }
+        if (crashReport != null) {
+            // a crash report from the world's server only (the game itself kept going and the player quit normally)
+            // was already shown in the game
+            return !(stopped && isServerOnlyReport());
+        }
+        if (latestLog != null && GAME_CRASHED.matcher(latestLog).find()) {
+            return true;
+        }
+        // the game logs "Stopping!" when it's closed normally: errors before it, or Java falling over while it was
+        // shutting down (hs_err file), didn't stop anyone from playing
+        if (stopped) {
+            return false;
+        }
+        if (javaCrash != null) {
             return true;
         }
         if (latestLog == null) {
@@ -91,12 +114,28 @@ public final class CrashLogs {
         if (CRASHED.matcher(latestLog).find()) {
             return true;
         }
-        // the game logs "Stopping!" when it's closed normally; an end full of errors without it is a crash
-        if (latestLog.contains("Stopping!")) {
-            return false;
+        // no "Stopping!": the game was ended from outside (closed by the system, logging out...) or died. Only an
+        // error as the very last thing it logged means it died.
+        return endsWithError(latestLog);
+    }
+
+    private boolean isServerOnlyReport() {
+        String name = crashReportFile == null ? "" : crashReportFile.getFileName().toString();
+        return name.endsWith("-server.txt") || name.endsWith("-integrated_server.txt")
+                || (crashReport != null && crashReport.contains("Thread: Server thread")
+                        && !crashReport.contains("Thread: Render thread"));
+    }
+
+    static boolean endsWithError(String log) {
+        String[] lines = tail(log, 200).split("\n");
+        for (int i = lines.length - 1; i >= 0; i--) {
+            java.util.regex.Matcher entry = ENTRY.matcher(lines[i]);
+            if (entry.find()) {
+                String level = entry.group(1);
+                return level.equals("FATAL") || level.equals("ERROR");
+            }
         }
-        String end = tail(latestLog, 40);
-        return ERROR_LINE.matcher(end).find();
+        return false;
     }
 
     /** @return everything that was found, to search for known problems */
