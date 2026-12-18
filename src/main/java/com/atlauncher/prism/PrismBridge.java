@@ -352,7 +352,10 @@ public final class PrismBridge {
             int goneChecks = 0;
             while (true) {
                 Thread.sleep(2_000);
-                boolean running = gameProcessIn(game);
+                // by its folder, or by its Prism instance in the command line (Prism may have handed the game a
+                // folder path that isn't this one, e.g. through a link): reading the logs while it still runs would
+                // make a normal game look crashed
+                boolean running = gameProcessIn(game) || gamePid(id, gameDir) > 0;
                 seen |= running;
                 if (running) {
                     goneChecks = 0;

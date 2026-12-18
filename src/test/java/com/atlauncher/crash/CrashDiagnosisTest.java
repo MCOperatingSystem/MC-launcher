@@ -213,6 +213,43 @@ public class CrashDiagnosisTest {
     }
 
     @Test
+    public void errorsBeforeANormalQuitAreNotACrash() {
+        assertFalse(latestLog("[12:00:00] [Render thread/ERROR]: Mixin apply for mod x failed x.mixins.json\n"
+                + "java.lang.OutOfMemoryError: in a worker\n\tat a.b.C.d(C.java:1)\n"
+                + "[12:05:00] [Render thread/INFO]: Stopping!\n").crashed());
+    }
+
+    @Test
+    public void javaFallingOverWhileClosingIsNotACrash() {
+        CrashLogs logs = latestLog("[12:05:00] [Render thread/INFO]: Stopping!\n");
+        logs.javaCrash = "# A fatal error has been detected by the Java Runtime Environment:\n# SIGSEGV";
+        assertFalse(logs.crashed());
+        logs.latestLog = "[12:05:00] [Render thread/INFO]: Loaded 12 recipes\n";
+        assertTrue(logs.crashed());
+    }
+
+    @Test
+    public void gameClosedFromOutsideIsNotACrash() {
+        // an error mid-game, then normal lines, then the game was ended (logging out, closed by the system)
+        assertFalse(latestLog("[12:00:00] [Worker-Main-3/ERROR]: Failed to load texture\n"
+                + "java.io.IOException: missing\n\tat a.b.C.d(C.java:1)\n"
+                + "[12:01:00] [Render thread/INFO]: Saving chunks for level 'x'\n").crashed());
+        assertTrue(latestLog("[12:01:00] [Render thread/INFO]: Saving\n"
+                + "[12:01:01] [Render thread/FATAL]: Unreported exception thrown!\n").crashed());
+    }
+
+    @Test
+    public void serverOnlyCrashReportWithNormalQuitIsNotACrash() {
+        CrashLogs logs = latestLog("[12:05:00] [Render thread/INFO]: Stopping!\n");
+        logs.crashReport = "---- Minecraft Crash Report ----\n-- Head --\nThread: Server thread\n";
+        logs.crashReportFile = java.nio.file.Paths.get("crash-reports", "crash-2026-12-18_10.00.00-server.txt");
+        assertFalse(logs.crashed());
+        logs.crashReportFile = java.nio.file.Paths.get("crash-reports", "crash-2026-12-18_10.00.00-client.txt");
+        logs.crashReport = "---- Minecraft Crash Report ----\n-- Head --\nThread: Render thread\n";
+        assertTrue(logs.crashed());
+    }
+
+    @Test
     public void graphicsDriver() {
         List<Problem> problems = CrashDiagnosis.diagnose(
                 latestLog("[Render thread/ERROR]: GLFW error 65542: GLX: No GLXFBConfigs returned\n"
