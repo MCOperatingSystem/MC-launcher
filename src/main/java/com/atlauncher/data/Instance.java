@@ -2322,6 +2322,51 @@ public class Instance extends MinecraftVersion implements ModManagement {
         } catch (JsonIOException | IOException e) {
             LogManager.logStackTrace(e);
         }
+        syncToPrismSoon();
+    }
+
+    /** MC OS: one background thread that keeps Prism's copies of instances up to date. */
+    private static final java.util.concurrent.ScheduledExecutorService PRISM_SYNC = java.util.concurrent.Executors
+        .newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "mcos-prism-sync");
+            thread.setDaemon(true);
+            return thread;
+        });
+    private static final java.util.Map<Path, java.util.concurrent.ScheduledFuture<?>> PRISM_SYNC_PENDING =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * MC OS: right after a change (mod added, removed, turned off, updated, loader or memory changed) the instance
+     * is written into Prism, so Play has nothing left to set up. A burst of saves (adding several mods) is written
+     * once, 2 seconds after the last one.
+     */
+    private void syncToPrismSoon() {
+        Path root = getRoot();
+        java.util.concurrent.ScheduledFuture<?> next = PRISM_SYNC.schedule(() -> {
+            PRISM_SYNC_PENDING.remove(root);
+            syncToPrism();
+        }, 2, java.util.concurrent.TimeUnit.SECONDS);
+        java.util.concurrent.ScheduledFuture<?> old = PRISM_SYNC_PENDING.put(root, next);
+        if (old != null) {
+            old.cancel(false);
+        }
+    }
+
+    private void syncToPrism() {
+        try {
+            if (!com.atlauncher.prism.PrismBridge.enabled() || !Files.isDirectory(getRoot())) {
+                return;
+            }
+            String loaderType = launcher.loaderVersion == null ? null : launcher.loaderVersion.type;
+            if (!com.atlauncher.prism.PrismInstance.supportsLoader(loaderType)) {
+                return;
+            }
+            Integer memory = Optional.ofNullable(this.launcher.maximumMemory).orElse(App.settings.maximumMemory);
+            com.atlauncher.prism.PrismBridge.sync(prismSpec(loaderType, memory));
+        } catch (Throwable t) {
+            // Play writes it again anyway
+            LogManager.warn("Couldn't update Prism Launcher's copy of " + launcher.name + ": " + t.getMessage());
+        }
     }
 
     private synchronized void saveLaunchState(Path settingsPath, JsonObject installed, JsonObject updated,
