@@ -87,6 +87,23 @@ public final class PrismBridge {
     }
 
     /**
+     * Keeps Prism's copy of an instance up to date after the launcher changed it (mods, loader, memory), so Play
+     * finds it ready. Mods aren't copied: Prism's instance links to the launcher's folder. Keeps the account Play
+     * picked. Does nothing if Prism isn't installed or hasn't been set up yet (Play does that).
+     */
+    public static void sync(PrismInstance.Spec spec) throws IOException {
+        PrismInstall prism = PrismInstall.find();
+        if (prism == null || !Files.isRegularFile(prism.dataDir.resolve("prismlauncher.cfg"))) {
+            return;
+        }
+        Path instanceDir = prism.instancesDir().resolve(prismId(spec.gameDir));
+        if (prism.flatpak && !Files.isDirectory(instanceDir)) {
+            allowFlatpakAccess(spec.gameDir);
+        }
+        PrismInstance.write(instanceDir, spec);
+    }
+
+    /**
      * Mirrors every instance of the launcher in this working directory into Prism.
      *
      * @return how many failed
