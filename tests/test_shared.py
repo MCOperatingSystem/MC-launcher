@@ -24,18 +24,31 @@ class SharedTest(helpers.TempHome):
         a = instances.create("A", "1.21.11")
         b = instances.create("B", "26.2")
         with open(os.path.join(a.folder, "options.txt"), "w") as f:
-            f.write("fov:0.5\nkey_key.jump:key.keyboard.j\n")
+            f.write("version:4700\nfov:0.5\nresourcePacks:[\"vanilla\",\"file/A.zip\"]\nkey_key.jump:key.keyboard.j\n")
         os.makedirs(os.path.join(a.folder, "config"))
         with open(os.path.join(a.folder, "config", "keybindprofiles.json"), "w") as f:
             f.write("{}")
         shared.keybinds_out(a)
         with open(os.path.join(b.folder, "options.txt"), "w") as f:
-            f.write("fov:0.9\nkey_key.jump:key.keyboard.space\n")
+            f.write("version:4800\nfov:0.9\nkey_key.jump:key.keyboard.space\n")
         shared.keybinds_in(b)
         text = open(os.path.join(b.folder, "options.txt")).read()
         self.assertIn("key_key.jump:key.keyboard.j", text)
-        self.assertIn("fov:0.9", text)
+        self.assertIn("fov:0.5", text)  # every option is shared
+        self.assertNotIn("file/A.zip", text)  # but not which resource packs are on
+        self.assertIn("version:4800", text)  # nor the file's format version
+        self.assertNotIn("version:4700", text)
         self.assertTrue(os.path.isfile(os.path.join(b.folder, "config", "keybindprofiles.json")))
+
+    def test_new_pack_gets_the_options_version(self):
+        a = instances.create("A", "26.2")
+        with open(os.path.join(a.folder, "options.txt"), "w") as f:
+            f.write("version:4700\nfov:0.5\n")
+        shared.keybinds_out(a)
+        b = instances.create("B", "26.3")
+        shared.keybinds_in(b)
+        with open(os.path.join(b.folder, "options.txt")) as f:
+            self.assertEqual(f.read(), "version:4700\nfov:0.5\n")
 
     def test_fullscreen_unless_turned_off(self):
         a = instances.create("A", "1.21.11")

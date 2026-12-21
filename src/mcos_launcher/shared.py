@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Things every pack shares: screenshots, Flashback, resource packs, shaders, the same keybinds."""
+"""Things every pack shares: screenshots, Flashback, resource packs, shaders, Minecraft's options and keybinds."""
 
 import json
 import os
@@ -114,9 +114,23 @@ def resource_packs_on(pack):
     pack.set(resourcePacksSeen=sorted(seen | set(names)))
 
 
-# ---- keybinds ----
+# ---- Minecraft's options (FOV, video, sound, controls, language, chat...) and keybinds ----
 
-KEY_LINE = re.compile(r"^key_[^:]+:")
+# what stays each pack's own: the file's format version, and which resource packs are on
+NOT_SHARED = {"version", "resourcePacks", "incompatibleResourcePacks"}
+OPTION_LINE = re.compile(r"^([A-Za-z0-9_.\-]+):")
+
+
+def _shared_option(line):
+    m = OPTION_LINE.match(line)
+    return m.group(1) if m and m.group(1) not in NOT_SHARED else None
+
+
+def _stored_options(store):
+    lines = _read_lines(os.path.join(store, "options.txt"))
+    if lines is None:  # before all options were shared, only the keybinds were
+        lines = _read_lines(os.path.join(store, "options-keys.txt")) or []
+    return {k: line for line in lines if (k := _shared_option(line))}
 
 
 def _read_lines(path):
@@ -135,25 +149,30 @@ def _write_lines(path, lines):
 
 
 def keybinds_in(pack):
-    """Before a pack plays: the keybinds last saved from any pack."""
+    """Before a pack plays: the options and keybinds last saved from any pack. Options this pack's
+    Minecraft doesn't know are added too; it ignores them."""
     store = keybinds_dir()
-    keys = _read_lines(os.path.join(store, "options-keys.txt"))
-    if keys:
+    shared = _stored_options(store)
+    if shared:
         options = os.path.join(pack.folder, "options.txt")
         lines = _read_lines(options)
         if lines is None:
             lines = []
-        shared = {k.split(":", 1)[0]: k for k in keys if KEY_LINE.match(k)}
         out, done = [], set()
         for line in lines:
-            k = line.split(":", 1)[0]
-            if KEY_LINE.match(line) and k in shared:
+            k = _shared_option(line)
+            if k in shared:
                 out.append(shared[k])
                 done.add(k)
             else:
                 out.append(line)
         out += [v for k, v in shared.items() if k not in done]
+        if not any(l.startswith("version:") for l in out):
+            # a new pack: say which Minecraft wrote the options, so a newer one upgrades them right
+            stored = _read_lines(os.path.join(store, "options-version.txt")) or []
+            out = [l for l in stored if l.startswith("version:")][:1] + out
         if out != lines:
+            os.makedirs(pack.folder, exist_ok=True)
             _write_lines(options, out)
     config = os.path.join(pack.folder, "config")
     for name in KEYBIND_FILES:
@@ -173,17 +192,19 @@ def fullscreen_by_default(pack):
 
 
 def keybinds_out(pack):
-    """After a pack played: its keybinds become everyone's."""
+    """After a pack played: its options and keybinds become everyone's."""
     store = keybinds_dir()
     os.makedirs(store, exist_ok=True)
     lines = _read_lines(os.path.join(pack.folder, "options.txt"))
     if lines:
-        keys = [line for line in lines if KEY_LINE.match(line)]
-        if keys:
-            old = _read_lines(os.path.join(store, "options-keys.txt")) or []
-            merged = {k.split(":", 1)[0]: k for k in old if KEY_LINE.match(k)}
-            merged.update({k.split(":", 1)[0]: k for k in keys})  # keys other versions have stay too
-            _write_lines(os.path.join(store, "options-keys.txt"), list(merged.values()))
+        mine = {k: line for line in lines if (k := _shared_option(line))}
+        if mine:
+            merged = _stored_options(store)
+            merged.update(mine)  # options only other versions have stay too
+            _write_lines(os.path.join(store, "options.txt"), list(merged.values()))
+            version = [l for l in lines if l.startswith("version:")][:1]
+            if version:
+                _write_lines(os.path.join(store, "options-version.txt"), version)
     for name in KEYBIND_FILES:
         src = os.path.join(pack.folder, "config", name)
         if os.path.isfile(src):
