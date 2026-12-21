@@ -37,6 +37,51 @@ class SharedTest(helpers.TempHome):
         self.assertIn("fov:0.9", text)
         self.assertTrue(os.path.isfile(os.path.join(b.folder, "config", "keybindprofiles.json")))
 
+    def test_fullscreen_unless_turned_off(self):
+        a = instances.create("A", "1.21.11")
+        shared.fullscreen_by_default(a)
+        path = os.path.join(a.folder, "options.txt")
+        with open(path) as f:
+            self.assertIn("fullscreen:true", f.read())
+        with open(path, "w") as f:
+            f.write("fullscreen:false\n")
+        shared.fullscreen_by_default(a)
+        with open(path) as f:
+            self.assertEqual(f.read(), "fullscreen:false\n")
+
+    def test_resource_packs_and_shaders_are_shared(self):
+        a = instances.create("A", "1.21.11", "fabric")
+        b = instances.create("B", "26.2")
+        folder = a.content_folder("resourcepack")
+        with open(os.path.join(folder, "Faithful.zip"), "w") as f:
+            f.write("x")
+        a.remember("resourcepack", "Faithful.zip", name="Faithful 32x", source="modrinth", projectId="abc")
+        [m] = b.content("resourcepack")
+        self.assertEqual(m["name"], "Faithful 32x")
+        b.set_disabled("resourcepack", "Faithful.zip", True)
+        self.assertTrue(a.content("resourcepack")[0]["disabled"])
+
+    def test_texture_packs_turn_on_once(self):
+        a = instances.create("A", "1.21.11")
+        with open(os.path.join(a.content_folder("resourcepack"), "Faithful.zip"), "w") as f:
+            f.write("x")
+        with open(os.path.join(a.folder, "options.txt"), "w") as f:
+            f.write('fov:0.5\nresourcePacks:["vanilla","fabric"]\n')
+        shared.resource_packs_on(a)
+        path = os.path.join(a.folder, "options.txt")
+        with open(path) as f:
+            self.assertIn('resourcePacks:["vanilla","fabric","file/Faithful.zip"]', f.read())
+        with open(path, "w") as f:
+            f.write('resourcePacks:["vanilla"]\n')  # the player turned it off in the game
+        shared.resource_packs_on(a)
+        with open(path) as f:
+            self.assertEqual(f.read(), 'resourcePacks:["vanilla"]\n')
+
+    def test_no_iris_without_shaders(self):
+        from mcos_launcher import content
+        a = instances.create("A", "1.21.11", "fabric")
+        self.assertEqual(content.ensure_iris(a), [])
+
 
 if __name__ == "__main__":
     unittest.main()

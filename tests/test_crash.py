@@ -25,6 +25,22 @@ class CrashTest(helpers.TempHome):
     def test_nothing_found_in_a_clean_log(self):
         self.assertEqual(self.kinds("[Render thread/INFO]: Stopping!\n"), [])
 
+    def test_quiet_crash_before_the_window(self):
+        logs = {"latest": "[main/INFO]: Loading Minecraft 26.3\n[main/ERROR]: Failed to start: java.lang.IllegalStateException: "
+                          "GLFW error 65542\n\tat net.minecraft.Main.main(Main.java:1)\n", "crash": None,
+                "prism": None}
+        self.assertTrue(crash.crashed(logs))
+        [p] = crash.diagnose(self.pack, logs)
+        self.assertIn("GLFW error", p.log)
+
+    def test_normal_quit_is_not_a_crash(self):
+        logs = {"latest": "[Render thread/INFO]: Sound engine started\n[Render thread/INFO]: Stopping!\n",
+                "crash": None, "prism": "Process exited with code 0"}
+        self.assertFalse(crash.crashed(logs))
+
+    def test_prism_says_it_crashed(self):
+        self.assertTrue(crash.crashed({"latest": "Sound engine started", "crash": None, "prism": "Game crashed."}))
+
     def test_titles_are_plain_words(self):
         for kind in ("missing_mod", "out_of_memory", "java_too_old", "mod_crashed", "unknown"):
             p = crash.Problem(kind, "modmenu", "Mod Menu", other="fabric-api", java=21)

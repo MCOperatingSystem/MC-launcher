@@ -13,6 +13,25 @@ from . import net, paths
 FILE = "mcos-pack.json"
 LOADER_NAMES = {None: "Vanilla", "fabric": "Fabric", "quilt": "Quilt", "forge": "Forge", "neoforge": "NeoForge"}
 CONTENT_FOLDERS = {"mods": "mods", "resourcepack": "resourcepacks", "shaderpack": "shaderpacks"}
+SHARED_KINDS = ("resourcepack", "shaderpack")  # one folder for every pack
+
+
+def shared_folder(kind):
+    return os.path.join(paths.root(), "shared", CONTENT_FOLDERS[kind])
+
+
+def _shared_meta_path():
+    return os.path.join(paths.root(), "shared", "content.json")
+
+
+def shared_meta():
+    data = net.read_json(_shared_meta_path(), [])
+    return data if isinstance(data, list) else []
+
+
+def save_shared_meta(entries):
+    os.makedirs(os.path.dirname(_shared_meta_path()), exist_ok=True)
+    net.write_json(_shared_meta_path(), entries)
 
 
 def now():
@@ -83,10 +102,41 @@ class Pack:
 
     # ---- mods, resource packs, shaders ----
 
+    def content_folder(self, kind):
+        if kind in SHARED_KINDS:
+            self.share(kind)
+        return os.path.join(self.folder, CONTENT_FOLDERS[kind])
+
+    def share(self, kind):
+        """The pack's resource packs / shaders folder becomes the one every pack uses."""
+        from . import shared
+        shared.link_folder(self.folder, CONTENT_FOLDERS[kind], shared_folder(kind))
+        mine = [m for m in self.data.get("content", []) if m.get("type", "mods") == kind]
+        if mine:
+            entries = shared_meta()
+            have = {(m.get("type"), m.get("file")) for m in entries}
+            entries += [m for m in mine if (m.get("type"), m.get("file")) not in have]
+            save_shared_meta(entries)
+            self.data["content"] = [m for m in self.data.get("content", []) if m.get("type", "mods") != kind]
+            self.save()
+
+    def _entries(self, kind):
+        return shared_meta() if kind in SHARED_KINDS else self.data.get("content", [])
+
+    def _set_entries(self, kind, keep, add=None):
+        """Keeps the entries of `kind` for which keep(entry) is true, then adds `add`."""
+        if kind in SHARED_KINDS:
+            entries = [m for m in shared_meta() if keep(m)] + ([add] if add else [])
+            save_shared_meta(entries)
+            return
+        content = [m for m in self.data.get("content", []) if keep(m)] + ([add] if add else [])
+        self.data["content"] = content
+        self.save()
+
     def content(self, kind="mods"):
         """Files of a kind: [{file, path, disabled, name, ...metadata}] sorted by name."""
-        folder = os.path.join(self.folder, CONTENT_FOLDERS[kind])
-        meta = {m.get("file"): m for m in self.data.get("content", []) if m.get("type", "mods") == kind}
+        folder = self.content_folder(kind)
+        meta = {m.get("file"): m for m in self._entries(kind) if m.get("type", "mods") == kind}
         out = []
         try:
             names = os.listdir(folder)
@@ -112,21 +162,15 @@ class Pack:
 
     def remember(self, kind, file, **info):
         """Saves where a file came from (Modrinth project, version...) so it can be updated."""
-        content = [m for m in self.data.get("content", [])
-                   if not (m.get("file") == file and m.get("type", "mods") == kind)]
         entry = {"type": kind, "file": file}
         entry.update({k: v for k, v in info.items() if v is not None})
-        content.append(entry)
-        self.data["content"] = content
-        self.save()
+        self._set_entries(kind, lambda m: not (m.get("file") == file and m.get("type", "mods") == kind), entry)
 
     def forget(self, kind, file):
-        self.data["content"] = [m for m in self.data.get("content", [])
-                                if not (m.get("file") == file and m.get("type", "mods") == kind)]
-        self.save()
+        self._set_entries(kind, lambda m: not (m.get("file") == file and m.get("type", "mods") == kind))
 
     def replace_file(self, kind, old_file, new_file, **info):
-        meta = next((m for m in self.data.get("content", [])
+        meta = next((m for m in self._entries(kind)
                      if m.get("file") == old_file and m.get("type", "mods") == kind), {})
         self.forget(kind, old_file)
         merged = {k: v for k, v in meta.items() if k not in ("type", "file")}
@@ -134,7 +178,7 @@ class Pack:
         self.remember(kind, new_file, **merged)
 
     def set_disabled(self, kind, file, disabled):
-        folder = os.path.join(self.folder, CONTENT_FOLDERS[kind])
+        folder = self.content_folder(kind)
         on, off = os.path.join(folder, file), os.path.join(folder, file + ".disabled")
         if disabled and os.path.exists(on):
             os.replace(on, off)
@@ -142,7 +186,7 @@ class Pack:
             os.replace(off, on)
 
     def delete_file(self, kind, file):
-        folder = os.path.join(self.folder, CONTENT_FOLDERS[kind])
+        folder = self.content_folder(kind)
         for name in (file, file + ".disabled"):
             try:
                 os.unlink(os.path.join(folder, name))

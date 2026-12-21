@@ -7,12 +7,32 @@ import json
 import subprocess
 import sys
 
-from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from .common import STYLE, button, hbox, label
+
+
+# Microsoft's optional extra pages ("turn on two-step verification", "stay signed in?", ...) are
+# skipped for the player. Only buttons that skip are pressed: never anything that signs in, agrees to
+# something or needs the player's own answer.
+SKIP_SCRIPT = r"""
+(() => {
+  const skip = ["not now", "skip for now", "remind me later", "ask later", "skip", "maybe later", "no thanks"];
+  const text = el => (el.innerText || el.value || el.getAttribute("aria-label") || "").trim().toLowerCase();
+  const clickable = [...document.querySelectorAll("button, input[type=button], input[type=submit], a[role=button], a")]
+    .filter(el => el.offsetParent !== null && !el.disabled);
+  let hit = clickable.find(el => skip.some(s => text(el) === s || text(el).startsWith(s + " (")));
+  if (!hit) {
+    const title = (document.querySelector("h1, [role=heading], #lightbox .title") || {}).innerText || "";
+    if (/stay signed in\?/i.test(title)) hit = clickable.find(el => text(el) === "no");
+  }
+  if (hit) { hit.click(); return text(hit); }
+  return "";
+})()
+"""
 
 
 class SignInPage(QWebEnginePage):
@@ -50,6 +70,14 @@ class Window(QWidget):
         lay.addWidget(self.error)
         lay.addWidget(hbox(None, button("Cancel", self.close)))
         self.view.setUrl(QUrl(url))
+        self.skipper = QTimer(self)
+        self.skipper.setInterval(1000)
+        self.skipper.timeout.connect(self.skip_extras)
+        self.skipper.start()
+
+    def skip_extras(self):
+        if self.view.url().host().endswith(("live.com", "microsoft.com", "microsoftonline.com", "xbox.com")):
+            self.view.page().runJavaScript(SKIP_SCRIPT)
 
     def loaded(self, ok):
         host = self.view.url().host()

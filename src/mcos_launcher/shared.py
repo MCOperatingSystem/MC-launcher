@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Things every pack shares: one screenshots folder, one Flashback folder, the same keybinds."""
+"""Things every pack shares: screenshots, Flashback, resource packs, shaders, the same keybinds."""
 
+import json
 import os
 import re
 import shutil
 import subprocess
 
-from . import paths
+from . import instances, paths
 
 KEYBIND_FILES = ("keybindprofiles.json", "multikeybinds.json")  # Keybind Profiles, Multi Keybinds
 
@@ -70,6 +71,47 @@ def link_folder(pack_folder, name, target):
 def link_folders(pack):
     link_folder(pack.folder, "screenshots", screenshots_dir())
     link_folder(pack.folder, "flashback", flashback_dir())
+    for kind in instances.SHARED_KINDS:
+        pack.share(kind)
+
+
+# ---- resource packs: every one is turned on in every pack ----
+
+def _pack_list(line):
+    try:
+        value = json.loads(line.split(":", 1)[1])
+        return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+    except ValueError:
+        return []
+
+
+def resource_packs_on(pack):
+    """Turns on, in this pack, every shared resource pack it hasn't seen yet. One the player turned off
+    in the game stays off."""
+    folder = instances.shared_folder("resourcepack")
+    try:
+        names = sorted(n for n in os.listdir(folder)
+                       if n.lower().endswith(".zip") or os.path.isdir(os.path.join(folder, n)))
+    except OSError:
+        names = []
+    seen = set(pack.data.get("resourcePacksSeen", []))
+    new = ["file/" + n for n in names if n not in seen]
+    if not new:
+        return
+    options = os.path.join(pack.folder, "options.txt")
+    lines = _read_lines(options) or []
+    i = next((i for i, l in enumerate(lines) if l.startswith("resourcePacks:")), None)
+    current = _pack_list(lines[i]) if i is not None else ["vanilla"]
+    # last in the list wins, so a new texture pack goes on top
+    wanted = current + [n for n in new if n not in current]
+    line = "resourcePacks:" + json.dumps(wanted, separators=(",", ":"))
+    if i is None:
+        lines.append(line)
+    else:
+        lines[i] = line
+    os.makedirs(pack.folder, exist_ok=True)
+    _write_lines(options, lines)
+    pack.set(resourcePacksSeen=sorted(seen | set(names)))
 
 
 # ---- keybinds ----
@@ -119,6 +161,15 @@ def keybinds_in(pack):
         if os.path.isfile(src):
             os.makedirs(config, exist_ok=True)
             shutil.copyfile(src, os.path.join(config, name))
+
+
+def fullscreen_by_default(pack):
+    """Minecraft starts fullscreen unless the player turned it off (F11) in this pack."""
+    options = os.path.join(pack.folder, "options.txt")
+    lines = _read_lines(options) or []
+    if not any(l.startswith("fullscreen:") for l in lines):
+        os.makedirs(pack.folder, exist_ok=True)
+        _write_lines(options, lines + ["fullscreen:true"])
 
 
 def keybinds_out(pack):

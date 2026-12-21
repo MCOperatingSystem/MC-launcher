@@ -168,6 +168,11 @@ class ContentList(QWidget):
                                       "to use mods.", "dim"))
         else:
             self.add.setEnabled(True)
+        if self.kind == "resourcepack":
+            self.list.addWidget(label("Every pack has these, and they're turned on by themselves.", "dim"))
+        elif self.kind == "shaderpack":
+            self.list.addWidget(label("Every pack has these. Packs with Fabric, Quilt or NeoForge get Iris to "
+                                      "run them; pick one in Options > Video Settings > Shader Packs.", "dim"))
         if not items and (self.kind != "mods" or pack.loader):
             self.list.addWidget(label(f"No {KIND_NAMES[self.kind].lower()} yet. You can also drop files here.",
                                       "dim"))
@@ -370,7 +375,8 @@ class AddContentScreen(QWidget):
         self.pack = pack
         self.kind = kind
         self.title.setText(f"Add {KIND_NAMES[kind].lower()} to {pack.name}")
-        self.source_buttons[1].setVisible(curseforge.available())
+        # CurseForge can't tell which shaders work with Iris
+        self.source_buttons[1].setVisible(curseforge.available() and kind != "shaderpack")
         self.source_buttons[2].setVisible(kind == "mods")
         self.source_buttons[0].setChecked(True)
         self.box.clear()

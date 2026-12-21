@@ -27,7 +27,7 @@ def _noop(*_):
 
 
 def folder_for(pack, kind):
-    return os.path.join(pack.folder, instances.CONTENT_FOLDERS[kind])
+    return pack.content_folder(kind)
 
 
 def loaders_for(pack, kind):
@@ -35,7 +35,7 @@ def loaders_for(pack, kind):
         return modrinth.mod_loaders(pack.loader)
     if kind == "resourcepack":
         return ["minecraft"]
-    return None  # shaders: any (Iris, OptiFine...)
+    return ["iris"]  # shaders: the Iris build of them
 
 
 def _present(pack):
@@ -165,6 +165,19 @@ def ensure_keybinds(pack, status=_noop, all_builds=None):
         if dep not in present:
             added += install_modrinth(pack, dep, "mods", status)
     return added
+
+
+IRIS = "YL57xq9U"
+
+
+def ensure_iris(pack, status=_noop):
+    """A pack that can run Iris gets it once there are shaders to use."""
+    if pack.loader not in ("fabric", "quilt", "neoforge") or IRIS in pack.project_ids("mods"):
+        return []
+    if not any(not m["disabled"] for m in pack.content("shaderpack")):
+        return []
+    status("Adding Iris for shaders…")
+    return install_modrinth(pack, IRIS, "mods", status)
 
 
 def add_local_file(pack, path, kind=None):
@@ -297,10 +310,15 @@ def install_mrpack(version, project=None, status=_noop, kind="modrinth"):
     try:
         files = [x for x in index.get("files", []) if (x.get("env") or {}).get("client") != "unsupported"]
         root = os.path.realpath(pack.folder)
+        # resource packs and shaders go to the folder every pack shares
+        roots = [root] + [os.path.realpath(instances.shared_folder(k)) for k in instances.SHARED_KINDS]
+
+        def inside(dest):
+            return any(dest.startswith(r + os.sep) for r in roots)
         jobs = []
         for x in files:
             dest = os.path.realpath(os.path.join(pack.folder, x["path"]))
-            if not dest.startswith(root + os.sep):
+            if not inside(dest):
                 raise InstallError("The modpack has a file that would go outside its folder; not installed.")
             jobs.append((x, dest))
         done = [0]
@@ -336,7 +354,7 @@ def install_mrpack(version, project=None, status=_noop, kind="modrinth"):
                     continue
                 rel = member.filename[len(prefix):]
                 dest = os.path.realpath(os.path.join(pack.folder, rel))
-                if not dest.startswith(root + os.sep):
+                if not inside(dest):
                     continue
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 with z.open(member) as src, open(dest, "wb") as out:
