@@ -6,7 +6,7 @@ Release:        1
 Summary:        MC OS Minecraft launcher, with Prism Launcher to start the game
 License:        GPL-3.0-or-later
 URL:            https://github.com/MCOperatingSystem/MC-launcher
-ExclusiveArch:  x86_64
+ExclusiveArch:  x86_64 aarch64
 Requires:       python3 >= 3.10
 Requires:       python3-pyqt6
 Requires:       python3-pyqt6-webengine

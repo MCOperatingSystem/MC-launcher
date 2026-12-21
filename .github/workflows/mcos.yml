@@ -3,6 +3,7 @@
 #   .rpm (Fedora, MC OS), .deb (Debian/Ubuntu)  Prism Launcher's official build inside
 #   .pkg.tar.zst (Arch)                         uses Arch's own prismlauncher package
 #   .AppImage (any distro)                      Python, Qt, Prism and Java inside (added after the release)
+# Each for Intel/AMD (x86_64, amd64) and ARM (aarch64, arm64) computers; the Arch package fits both.
 name: MC OS build
 
 on:
@@ -65,8 +66,15 @@ jobs:
 
   packages:
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - name: Make the .rpm and .deb
@@ -77,7 +85,7 @@ jobs:
           packaging/build-packages.sh "${{ needs.test.outputs.version }}" out "rpm deb"
       - uses: actions/upload-artifact@v4
         with:
-          name: mcos-launcher-packages
+          name: mcos-launcher-packages-${{ matrix.arch }}
           path: out/*
 
   arch:
@@ -104,18 +112,22 @@ jobs:
   # installs each package on its distro, so a wrong dependency name shows up here and not on a player's PC
   install:
     needs: [packages, arch]
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         image: ['fedora:latest', 'debian:trixie', 'archlinux:latest']
+        arch: [x86_64, aarch64]
+        exclude:  # (Arch has no ARM image: see install-arch-arm)
+          - image: 'archlinux:latest'
+            arch: aarch64
     container: ${{ matrix.image }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: out
-          pattern: 'mcos-launcher-*'
+          pattern: ${{ startsWith(matrix.image, 'arch') && 'mcos-launcher-arch' || format('mcos-launcher-packages-{0}', matrix.arch) }}
           merge-multiple: true
       - name: Install and start it
         run: |
@@ -134,6 +146,25 @@ jobs:
           from mcos_launcher.prism import Prism
           print("prism:", Prism.find().command)'
           command -v Xvfb
+
+  # the same Arch package on Arch Linux ARM (the release doesn't wait for this one)
+  install-arch-arm:
+    needs: arch
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          name: mcos-launcher-arch
+      - name: Install and start it
+        run: |
+          packaging/arch/arch-arm.sh '
+            pacman -U --noconfirm out/*.pkg.tar.zst
+            mcos-launcher --version
+            prismlauncher --version
+            command -v Xvfb'
 
   # The MCOS Store's "Build from source" (mcos-build.json), as a normal user like on a player's computer
   from-source:
@@ -203,8 +234,15 @@ jobs:
   appimage:
     needs: test
     if: github.event_name != 'push' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - name: Make the AppImage
@@ -216,7 +254,7 @@ jobs:
           packaging/build-packages.sh "${{ needs.test.outputs.version }}" out appimage
       - uses: actions/upload-artifact@v4
         with:
-          name: MCOS-Launcher-AppImage
+          name: MCOS-Launcher-AppImage-${{ matrix.arch }}
           path: out/*.AppImage
 
   release-appimage:
@@ -226,7 +264,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: MCOS-Launcher-AppImage
+          pattern: MCOS-Launcher-AppImage-*
+          merge-multiple: true
           path: out
       - name: Add the AppImage to the release
         env:
