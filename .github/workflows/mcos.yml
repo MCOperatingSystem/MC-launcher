@@ -129,8 +129,7 @@ jobs:
           import sys; sys.path.insert(0, "/usr/lib/mcos-launcher")
           from PyQt6.QtWebEngineWidgets import QWebEngineView
           import Xlib.display
-          from mcos_launcher.ui import app, signin
-          assert signin.QWebEngineView is not None
+          from mcos_launcher.ui import app, signin, signin_page
           a = app.QApplication(sys.argv)
           from mcos_launcher.prism import Prism
           print("prism:", Prism.find().command)'

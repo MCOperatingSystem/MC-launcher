@@ -253,6 +253,14 @@ class Prism:
                 os.symlink(paths.libexec("open-url"), link)
             env["PATH"] = shim + os.pathsep + env.get("PATH", "")
             env["MCOS_LAUNCHER_URL_FILE"] = url_file
+            env["BROWSER"] = link
+            # Desktop integrations (KDE's KIO, GNOME, the xdg portal over D-Bus) would open the page in
+            # the computer's browser themselves and never reach the hand-off above: Prism gets plain Qt
+            for name in ("QT_QPA_PLATFORMTHEME", "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION", "KDE_FULL_SESSION",
+                         "KDE_SESSION_VERSION", "GNOME_DESKTOP_SESSION_ID", "GTK_USE_PORTAL", "QT_USE_PORTAL"):
+                env.pop(name, None)
+            env["QT_QPA_PLATFORMTHEME"] = "mcos-plain"  # no such theme: Qt's own generic one
+            env["DBUS_SESSION_BUS_ADDRESS"] = "disabled:"
         return env
 
     def start_hidden(self, args, screen=None, url_file=None):

@@ -510,8 +510,6 @@ def main(argv):
             os.replace(log_file(), log_file() + ".old")
     except OSError:
         pass
-    # the sign-in browser (QtWebEngine) is made later; Qt needs this set before the app starts
-    QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app = QApplication([argv[0]] + [a for a in argv[1:] if a.startswith("-platform")])
     app.setApplicationName("MC OS Launcher")
     app.setDesktopFileName("mcos-launcher")

@@ -28,6 +28,9 @@ def main():
     if args and args[0] == "--updates":
         from mcos_launcher import updater
         return updater.updates_main(args[1:])
+    if args and args[0] == "--sign-in-page":
+        from mcos_launcher.ui import signin_page
+        return signin_page.main(args[1:])
     if args and args[0] in ("--version", "-v"):
         from mcos_launcher import __version__
         print(__version__)
