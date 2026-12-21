@@ -279,7 +279,7 @@ class Window(QWidget):
                 screen.outer.insertWidget(2, err)
                 QTimer.singleShot(12000, err.deleteLater)
 
-        run_job(fn, lambda pack: self.open_pack(pack, replace=True), failed, self.busy.status.setText)
+        run_job(fn, lambda pack: self.open_pack(pack, replace=True), failed, self.busy.set_status)
 
     def install_mcos(self, entry, defaults, minecraft):
         self._install(f"Making {entry.get('name')}",

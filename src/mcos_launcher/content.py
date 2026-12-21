@@ -251,15 +251,19 @@ def install_mcos_pack(entry, defaults, minecraft=None, status=_noop):
                             description=entry.get("description"))
     try:
         seen = set()
-        for m in defaults + entry.get("mods", []):
+        mods = defaults + entry.get("mods", [])
+        for i, m in enumerate(mods):
+            # one progress bar for the whole pack rather than every mod's name
+            status(f"Downloading mods ({i}/{len(mods)})…")
             if m["id"] in _present(pack) or m["id"] in seen:
                 continue
             try:
-                install_modrinth(pack, m["id"], "mods", status, title=m.get("name"), _seen=seen)
+                install_modrinth(pack, m["id"], "mods", _noop, title=m.get("name"), _seen=seen)
             except InstallError:
                 if not m.get("optional"):
                     raise
-        ensure_keybinds(pack, status)
+        status(f"Downloading mods ({len(mods)}/{len(mods)})…")
+        ensure_keybinds(pack, _noop)
     except BaseException:
         net.rmtree(pack.folder)
         raise

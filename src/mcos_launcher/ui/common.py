@@ -54,6 +54,8 @@ QLineEdit, QComboBox, QSpinBox {{ background: {PANEL_2}; border: 2px solid trans
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border-color: {GREEN}; }}
 QComboBox QAbstractItemView {{ background: {PANEL_2}; selection-background-color: {GREEN_DARK}; }}
 QScrollArea {{ border: none; }}
+QProgressBar {{ background: {PANEL_2}; border: none; border-radius: 7px; }}
+QProgressBar::chunk {{ background: {GREEN}; border-radius: 7px; }}
 QScrollBar:vertical {{ background: transparent; width: 12px; }}
 QScrollBar::handle:vertical {{ background: #3a3f48; border-radius: 6px; min-height: 40px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
