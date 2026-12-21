@@ -1,0 +1,421 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The launcher's window: fullscreen, one screen at a time, mouse and keyboard (arrows, Enter, Esc)."""
+
+import os
+
+from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
+from PyQt6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
+from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit, QSlider,
+                             QStackedWidget, QVBoxLayout, QWidget)
+
+from .. import __version__, content, instances, migrate, net, paths, updater, xscreen
+from ..prism import Prism
+from .account import AccountScreen
+from .common import STYLE, button, hbox, label, message, run_job
+from .create import Busy, CustomPackScreen, McosPacksScreen, ModrinthPacksScreen, NewPackScreen, Screen
+from .grid import move_focus
+from .home import HomeScreen
+from .pack import AddContentScreen, PackScreen, open_folder
+from .play import CrashScreen, PlayScreen
+from .signin import SignInScreen
+from .stream import StreamView
+
+ISSUES = "https://github.com/MCOperatingSystem/MC-launcher/issues/new"
+
+
+class SettingsScreen(Screen):
+    def __init__(self, window):
+        super().__init__("Settings")
+        self.window = window
+        self.outer.addWidget(label(f"MC OS Launcher {__version__}", "subtitle"))
+        self.prism_line = label("", "dim")
+        self.outer.addWidget(self.prism_line)
+        self.outer.addWidget(hbox(
+            button("Open the launcher's folder", lambda: open_folder(paths.root())),
+            button("Show Prism Launcher", self.show_prism),
+            button("Report a problem", lambda: open_folder(ISSUES)), None))
+        self.outer.addWidget(label("Prism Launcher starts the game for the MC OS Launcher. You never need it, "
+                                   "but “Show Prism Launcher” opens its own window inside this one for anything "
+                                   "it can do that this launcher can't.", "dim"))
+        self.stream_area = QWidget()
+        sl = QVBoxLayout(self.stream_area)
+        sl.setContentsMargins(0, 0, 0, 0)
+        self.stream = StreamView(xscreen.shared())
+        sl.addWidget(self.stream, 1)
+        sl.addWidget(hbox(None, button("Close Prism Launcher", self.close_prism)))
+        self.stream_area.hide()
+        self.outer.addWidget(self.stream_area, 1)
+        self.outer.addStretch()
+        self.proc = None
+
+    def refresh(self):
+        prism = Prism.find()
+        self.prism_line.setText(f"Prism Launcher: {' '.join(prism.command)}" if prism
+                                else "Prism Launcher isn't installed.")
+
+    def show_prism(self):
+        prism = Prism.find()
+        if not prism or not xscreen.VirtualScreen.available():
+            return
+        xscreen.shared().start()
+        prism.prepare()
+        prism.stop_hidden()
+        self.proc = prism.start_hidden([], xscreen.shared())
+        self.stream_area.show()
+        self.stream.start()
+        self.stream.setFocus()
+
+    def close_prism(self):
+        from .. import procs
+        self.stream.stop()
+        self.stream_area.hide()
+        if self.proc:
+            procs.stop_tree(self.proc.pid)
+            self.proc = None
+            self.window.after_prism_changes()
+
+    def hideEvent(self, e):
+        if self.proc:
+            self.close_prism()
+        super().hideEvent(e)
+
+
+class KeyNav(QObject):
+    """Arrow keys move between buttons and tiles; Esc goes back."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+
+    def eventFilter(self, obj, e):
+        if e.type() != QEvent.Type.KeyPress or not self.window.isActiveWindow():
+            return False
+        focus = QApplication.focusWidget()
+        key = e.key()
+        if isinstance(focus, StreamView) or type(focus).__name__ in ("QWebEngineView", "RenderWidgetHostViewQtDelegateWidget"):
+            return False
+        if focus is not None and focus.window() is not self.window:
+            return False
+        if key == Qt.Key.Key_Escape:
+            if isinstance(focus, QComboBox) and focus.view().isVisible():
+                return False
+            return self.window.back_key()
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right):
+            if isinstance(focus, (QLineEdit, QAbstractSpinBox)) and key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+                return False
+            if isinstance(focus, QSlider) and key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+                return False
+            if isinstance(focus, QComboBox) and focus.view().isVisible():
+                return False
+            if isinstance(focus, QComboBox) and key in (Qt.Key.Key_Up, Qt.Key.Key_Down) and e.modifiers():
+                return False
+            return move_focus(self.window, key)
+        return False
+
+
+class Window(QWidget):
+    def __init__(self, fullscreen=True):
+        super().__init__()
+        self.setWindowTitle("MC OS Launcher")
+        self.setWindowIcon(QIcon(paths.data("mcos-launcher.png")))
+        self.setStyleSheet(STYLE)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        # top bar
+        bar = QWidget()
+        bar.setStyleSheet("background: #0d0f12;")
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(24, 10, 24, 10)
+        bl.setSpacing(12)
+        self.back_button = button("←  Back", self.back, "flat")
+        bl.addWidget(self.back_button)
+        logo = QLabel()
+        logo.setPixmap(QPixmap(paths.data("mcos-launcher.png")).scaledToHeight(
+            56, Qt.TransformationMode.FastTransformation))
+        logo.setToolTip("MC OS Launcher")
+        bl.addWidget(logo)
+        bl.addStretch()
+        self.account_button = button("Sign in", self.open_account, "flat")
+        bl.addWidget(self.account_button)
+        bl.addWidget(button("Settings", self.open_settings, "flat"))
+        bl.addWidget(button("✕  Close", self.close, "flat"))
+        lay.addWidget(bar)
+
+        self.stack = QStackedWidget()
+        lay.addWidget(self.stack, 1)
+        self.home = HomeScreen()
+        self.new = NewPackScreen()
+        self.mcos = McosPacksScreen()
+        self.modrinth = ModrinthPacksScreen()
+        self.custom = CustomPackScreen()
+        self.pack = PackScreen()
+        self.add = AddContentScreen()
+        self.busy = Busy()
+        self.play_screen = PlayScreen()
+        self.crash = CrashScreen()
+        self.signin = SignInScreen()
+        self.account = AccountScreen()
+        self.settings = SettingsScreen(self)
+        for w in (self.home, self.new, self.mcos, self.modrinth, self.custom, self.pack, self.add, self.busy,
+                  self.play_screen, self.crash, self.signin, self.account, self.settings):
+            self.stack.addWidget(w)
+        self.history = []
+        self.after_signin = None
+        self.current_pack = None
+
+        self.home.open_pack.connect(self.open_pack)
+        self.home.play_pack.connect(self.play)
+        self.home.new_pack.connect(lambda kind: self.choose_new(kind) if kind else self.go(self.new))
+        self.new.chosen.connect(self.choose_new)
+        self.mcos.install.connect(self.install_mcos)
+        self.modrinth.install.connect(self.install_modrinth)
+        self.custom.create.connect(self.install_custom)
+        self.pack.play.connect(self.play)
+        self.pack.add_content.connect(self.open_add)
+        self.pack.deleted.connect(self.go_home)
+        self.add.changed.connect(lambda: None)
+        self.play_screen.done.connect(self.after_play)
+        self.play_screen.needs_signin.connect(lambda: None)
+        self.play_screen.hide_launcher.connect(self.hide)
+        self.crash.play_again.connect(lambda: self.play(self.current_pack))
+        self.crash.back.connect(lambda: self.open_pack(self.current_pack, replace=True))
+        self.signin.finished.connect(self.signed_in)
+        self.account.sign_in.connect(lambda: self.start_signin(None))
+
+        self.nav = KeyNav(self)
+        QApplication.instance().installEventFilter(self.nav)
+        QShortcut(QKeySequence("F11"), self, self.toggle_fullscreen)
+        self.fullscreen = fullscreen
+        self.go(self.home, remember=False)
+        self.update_account()
+        if fullscreen:
+            # the whole screen even where no window manager handles "fullscreen" (gamescope does)
+            self.setGeometry(QApplication.primaryScreen().geometry())
+            self.showFullScreen()
+        else:
+            self.resize(1400, 900)
+            self.show()
+
+    # ---- moving between screens ----
+
+    def go(self, screen, remember=True):
+        current = self.stack.currentWidget()
+        if remember and current is not None and current is not screen and current not in (self.busy,):
+            self.history.append(current)
+        self.stack.setCurrentWidget(screen)
+        self.back_button.setVisible(screen is not self.home and screen not in (self.busy, self.play_screen))
+        if screen is self.home:
+            self.history.clear()
+            self.home.refresh()
+        elif screen is self.settings:
+            self.settings.refresh()
+
+    def go_home(self):
+        self.go(self.home, remember=False)
+
+    def back(self):
+        current = self.stack.currentWidget()
+        if current in (self.busy, self.play_screen):
+            return
+        if current is self.signin:
+            self.signin.stop(False)
+            return
+        while self.history:
+            screen = self.history.pop()
+            if screen not in (self.busy, self.play_screen, self.crash, self.signin):
+                if screen is self.pack and self.current_pack:
+                    self.pack.show_pack(self.current_pack)
+                self.go(screen, remember=False)
+                if screen is self.home:
+                    self.home.refresh()
+                return
+        self.go_home()
+
+    def back_key(self):
+        current = self.stack.currentWidget()
+        if current is self.home or current in (self.busy, self.play_screen):
+            return False
+        self.back()
+        return True
+
+    def toggle_fullscreen(self):
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
+    # ---- packs ----
+
+    def open_pack(self, pack, replace=False):
+        self.current_pack = pack
+        self.pack.show_pack(pack)
+        self.go(self.pack, remember=not replace)
+
+    def open_add(self, pack, kind):
+        self.add.open(pack, kind)
+        self.go(self.add)
+
+    def choose_new(self, kind):
+        if kind == "mcos":
+            self.mcos.refresh()
+            self.go(self.mcos)
+        elif kind == "modrinth":
+            self.go(self.modrinth)
+            self.modrinth.refresh()
+        else:
+            self.go(self.custom)
+
+    def _install(self, title, fn):
+        self.busy.show_work(title, "Starting…")
+        self.go(self.busy)
+
+        def failed(e):
+            self.back()
+            screen = self.stack.currentWidget()
+            err = label(message(e), "error")
+            if hasattr(screen, "outer"):
+                screen.outer.insertWidget(2, err)
+                QTimer.singleShot(12000, err.deleteLater)
+
+        run_job(fn, lambda pack: self.open_pack(pack, replace=True), failed, self.busy.status.setText)
+
+    def install_mcos(self, entry, defaults, minecraft):
+        self._install(f"Making {entry.get('name')}",
+                      lambda status: content.install_mcos_pack(entry, defaults, minecraft, status))
+
+    def install_modrinth(self, hit, minecraft):
+        def work(status):
+            from .. import modrinth
+            status("Finding the right version…")
+            project = modrinth.project(hit["id"])
+            vs = modrinth.versions(hit["id"], None, minecraft)
+            vs = [v for v in vs if v.get("version_type") == "release"] or vs
+            if not vs:
+                raise content.InstallError(f"{hit['title']} has no version for Minecraft {minecraft}.")
+            return content.install_mrpack(vs[0], project, status)
+        self._install(f"Getting {hit['title']}", work)
+
+    def install_custom(self, name, mc, loader, loader_version):
+        self._install(f"Making {name}",
+                      lambda status: content.install_custom(name, mc, loader, loader_version, status))
+
+    # ---- playing ----
+
+    def play(self, pack):
+        if pack is None:
+            return
+        self.current_pack = pack
+        prism = Prism.find()
+        if prism and not prism.is_set_up():
+            self.start_signin(lambda: self.play(pack))
+            return
+        self.go(self.play_screen)
+        self.play_screen.play(pack)
+
+    def after_play(self, result):
+        self.show_again()
+        kind = result.get("result")
+        if kind == "signin":
+            self.start_signin(lambda: self.play(self.current_pack))
+        elif kind in ("crashed", "failed", "stuck") and (result.get("problems") or kind != "crashed"):
+            self.crash.show_result(self.current_pack, result)
+            self.go(self.crash, remember=False)
+        elif kind == "crashed":
+            self.crash.show_result(self.current_pack, result)
+            self.go(self.crash, remember=False)
+        elif kind == "running":
+            self.open_pack(self.current_pack, replace=True)
+            self.pack.detail.setText("Minecraft is still running for this pack.")
+        elif kind == "error":
+            self.open_pack(self.current_pack, replace=True)
+            self.pack.detail.setText(result.get("detail", ""))
+        else:
+            self.go_home()
+
+    def show_again(self):
+        if self.fullscreen:
+            self.setGeometry(QApplication.primaryScreen().geometry())
+            self.showFullScreen()
+        else:
+            self.show()
+        self.raise_()
+        self.activateWindow()
+
+    # ---- account ----
+
+    def start_signin(self, then):
+        self.after_signin = then
+        self.go(self.signin)
+        self.signin.start()
+
+    def signed_in(self, ok):
+        then, self.after_signin = self.after_signin, None
+        self.update_account()
+        self.after_prism_changes()
+        if ok and then:
+            then()
+        elif ok:
+            self.open_account()
+        else:
+            self.back()
+
+    def after_prism_changes(self):
+        self.update_account()
+
+    def update_account(self):
+        prism = Prism.find()
+        account = prism.playable_account() if prism else None
+        self.account_button.setText(f"👤  {account['name']}" if account else "Sign in")
+
+    def open_account(self):
+        prism = Prism.find()
+        if prism and not prism.playable_account():
+            self.start_signin(None)
+            return
+        self.account.refresh()
+        self.go(self.account)
+
+    def open_settings(self):
+        self.go(self.settings)
+
+    def closeEvent(self, e):
+        if self.stack.currentWidget() is self.signin:
+            self.signin.stop(False)
+        xscreen.shared().stop()
+        super().closeEvent(e)
+
+
+def startup():
+    """Before the window: old packs, the updater's scripts, tested updates."""
+    os.makedirs(paths.root(), exist_ok=True)
+    migrate.run()
+    try:
+        updater.write_scripts()
+    except OSError:
+        pass
+    net.write_json(os.path.join(paths.root(), "launcher.pid"), {"pid": os.getpid()})
+    try:
+        updater.Updater(lambda line: None).apply_pending(launcher_starting=True)
+    except Exception:
+        pass
+    instances.empty_trash()
+
+
+def main(argv):
+    windowed = "--window" in argv
+    app = QApplication([argv[0]] + [a for a in argv[1:] if a.startswith("-platform")])
+    app.setApplicationName("MC OS Launcher")
+    app.setDesktopFileName("mcos-launcher")
+    font = app.font()
+    font.setPixelSize(17)
+    app.setFont(font)
+    startup()
+    app.window = Window(fullscreen=not windowed)  # kept alive while the app runs
+    code = app.exec()
+    try:
+        os.unlink(os.path.join(paths.root(), "launcher.pid"))
+    except OSError:
+        pass
+    return code

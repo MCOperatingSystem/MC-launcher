@@ -1,0 +1,15 @@
+# MC OS launcher for Arch Linux. Run makepkg here with MCOS_VERSION set (and CURSEFORGE_API_KEY for CurseForge).
+# Prism Launcher comes from Arch's own prismlauncher package (unmodified).
+pkgname=mcos-launcher
+pkgver=${MCOS_VERSION:-0}
+pkgrel=1
+pkgdesc='MC OS Minecraft launcher, with Prism Launcher to start the game'
+arch=('any')
+url='https://github.com/MCOperatingSystem/MC-launcher'
+license=('GPL-3.0-or-later')
+depends=('python' 'python-pyqt6' 'python-pyqt6-webengine' 'python-xlib' 'xorg-server-xvfb'
+         'prismlauncher' 'java-runtime>=17')
+
+package() {
+    "$startdir/../stage.sh" "$pkgdir" "$pkgver"
+}

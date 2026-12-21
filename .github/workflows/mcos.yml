@@ -1,151 +1,146 @@
-# MC OS: builds the launcher and its Linux packages on every push. Every push to main (a merged PR)
-# publishes them as a GitHub release by itself (tag v<version>.<build number>); a version tag
-# (like v3.4.43.1) does the same with that version. MC OS installs and updates from these (it takes the .rpm).
-# Every package brings Prism Launcher along (unmodified), which the launcher's Play button uses:
-#   .rpm (Fedora, MC OS), .deb (Debian/Ubuntu)  Prism's official build inside
-#   .pkg.tar.zst (Arch)                         depends on Arch's own prismlauncher package
-#   .AppImage (any distro)                      Prism and Java inside
-#   .flatpak (any distro)                       Prism built from source inside
+# MC OS launcher: tests and packages on every push. Every push to main (a merged PR) publishes them as a
+# GitHub release by itself (tag v<version>.<build number>). MC OS installs and updates from these (the .rpm).
+#   .rpm (Fedora, MC OS), .deb (Debian/Ubuntu)  Prism Launcher's official build inside
+#   .pkg.tar.zst (Arch)                         uses Arch's own prismlauncher package
+#   .AppImage (any distro)                      Python, Qt, Prism and Java inside (added after the release)
 name: MC OS build
 
 on:
   push:
     branches: ['**']
-    tags: ['v*']
   pull_request:
-  release:
-    types: [published]  # a release made on GitHub's website (it makes the v* tag)
   workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  BASE_VERSION: '4.0'
+
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-python@v5
         with:
-          distribution: temurin
-          java-version: 17
+          python-version: '3.12'
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libgl1 libxkbcommon0 libdbus-1-3 xvfb
+          pip install --quiet pyflakes PyQt6 PyQt6-WebEngine python-xlib
+      - name: Check the code
+        run: python -m pyflakes src tests
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Every screen builds
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MCOS_LAUNCHER_HOME: /tmp/mcos-launcher
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "src")
+          from PyQt6.QtWidgets import QApplication
+          app = QApplication(sys.argv)
+          from mcos_launcher.ui import app as launcher
+          w = launcher.Window(fullscreen=False)
+          for name in ("home", "new", "mcos", "modrinth", "custom", "settings"):
+              screen = getattr(w, name, None)
+              if screen is not None:
+                  w.go(screen)
+          print("ok")
+          PY
+      - id: version
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            version=$BASE_VERSION.$((GITHUB_RUN_NUMBER + 100))
+          else
+            version=$BASE_VERSION.0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          add-job-summary: never
-
-      - name: CurseForge API key
+  packages:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the .rpm and .deb
         env:
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
         run: |
-          # MC OS's own CurseForge key (repository secret CURSEFORGE_API_KEY); without it CurseForge stays off
-          if [ -n "$CURSEFORGE_API_KEY" ]; then
-            mkdir -p src/main/resources/mcos
-            printf '%s' "$CURSEFORGE_API_KEY" > src/main/resources/mcos/curseforge-api-key
-          fi
-
-      - name: Build
-        run: ./gradlew build -x test
-
-      - name: Test the MC OS mod source
-        run: ./gradlew test --tests 'com.atlauncher.utils.McosModsApiTest'
-
-      - id: version
-        run: |
-          version=$(grep -oE '^[0-9]+(\.[0-9]+)*' src/main/resources/version | head -1)
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            version=${GITHUB_REF_NAME#v}
-          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
-            # every merge to main is released by itself; the build number keeps package versions going up.
-            # +100: the launcher moved here from Kinggregv2/MCOS-launcher, whose last build was .46
-            version=$version.$((GITHUB_RUN_NUMBER + 100))
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          mkdir -p out
-          cp "$(ls build/libs/*.jar | grep -v -- '-plain\|-sources' | head -1)" out/mcos-launcher.jar
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mcos-launcher-jar
-          path: out/mcos-launcher.jar
-
-  packages:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: mcos-launcher-jar
-      - name: Make the .rpm, .deb and AppImage
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq rpm
-          packaging/linux/mcos/build-packages.sh mcos-launcher.jar "${{ needs.build.outputs.version }}" out
+          packaging/build-packages.sh "${{ needs.test.outputs.version }}" out "rpm deb"
       - uses: actions/upload-artifact@v4
         with:
           name: mcos-launcher-packages
           path: out/*
 
   arch:
-    needs: build
+    needs: test
     runs-on: ubuntu-latest
     container: archlinux:latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: mcos-launcher-jar
       - name: Make the Arch package
+        env:
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
         run: |
           pacman -Syu --noconfirm --needed base-devel
           useradd -m builder
-          dir=packaging/linux/mcos
-          cp mcos-launcher.jar $dir/mcos-launcher $dir/mcos-launcher.desktop $dir/mcos-launcher.png $dir/arch/
-          chown -R builder $dir/arch
-          su builder -c "cd $dir/arch && MCOS_VERSION=${{ needs.build.outputs.version }} makepkg --nodeps --noconfirm"
-          mkdir -p out && cp $dir/arch/*.pkg.tar.zst out/
+          chown -R builder .
+          su builder -w CURSEFORGE_API_KEY -c "cd packaging/arch && MCOS_VERSION=${{ needs.test.outputs.version }} makepkg --nodeps --noconfirm"
+          mkdir -p out && cp packaging/arch/*.pkg.tar.zst out/
       - uses: actions/upload-artifact@v4
         with:
           name: mcos-launcher-arch
           path: out/*
 
-  flatpak:
-    needs: build
-    # Prism is compiled here, so this one is slow: it runs for pull requests, main, releases and by hand
-    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
+  # installs each package on its distro, so a wrong dependency name shows up here and not on a player's PC
+  install:
+    needs: [packages, arch]
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.10
-      options: --privileged
-    timeout-minutes: 90
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['fedora:latest', 'debian:trixie', 'archlinux:latest']
+    container: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: mcos-launcher-jar
-          path: packaging/linux/mcos/flatpak
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
-        with:
-          bundle: MCOS-Launcher-${{ needs.build.outputs.version }}-x86_64.flatpak
-          manifest-path: packaging/linux/mcos/flatpak/io.github.kinggregv2.MCOSLauncher.yml
-          cache-key: flatpak-builder-${{ hashFiles('packaging/linux/mcos/flatpak/**') }}
-          upload-artifact: true
+          path: out
+          pattern: 'mcos-launcher-*'
+          merge-multiple: true
+      - name: Install and start it
+        run: |
+          case "${{ matrix.image }}" in
+            fedora*) dnf -y install ./out/*.rpm ;;
+            debian*) apt-get update -qq && apt-get install -y -qq ./out/*.deb ;;
+            arch*) pacman -Syu --noconfirm && pacman -U --noconfirm out/*.pkg.tar.zst ;;
+          esac
+          mcos-launcher --version
+          QT_QPA_PLATFORM=offscreen QTWEBENGINE_DISABLE_SANDBOX=1 python3 -c '
+          import sys; sys.path.insert(0, "/usr/lib/mcos-launcher")
+          from PyQt6.QtWidgets import QApplication
+          a = QApplication(sys.argv)
+          from PyQt6.QtWebEngineWidgets import QWebEngineView
+          import Xlib.display
+          from mcos_launcher.ui import app
+          from mcos_launcher.prism import Prism
+          print("prism:", Prism.find().command)'
+          command -v Xvfb
 
-
-  # The MCOS Store's "Build from source" (mcos-build.json): installs the deps it lists for each system and
-  # runs its build script as a normal user, like the store does on a player's computer
+  # The MCOS Store's "Build from source" (mcos-build.json), as a normal user like on a player's computer
   from-source:
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -158,7 +153,7 @@ jobs:
             image: debian:trixie
     container: ${{ matrix.image }}
     steps:
-      - name: Install what mcos-build.json lists (plus the store's own build tools)
+      - name: The store's own build tools
         run: |
           case ${{ matrix.system }} in
             pacman) pacman -Syu --noconfirm --needed base-devel git jq ;;
@@ -183,9 +178,8 @@ jobs:
           ls -l /tmp/mcos-out
 
   release:
-    # doesn't wait for the Flatpak (it compiles Prism and can take an hour): that job adds its file afterwards
-    needs: [build, packages, arch]
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: [test, packages, arch, install]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -199,28 +193,44 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           ls -l out
-          tag=v${{ needs.build.outputs.version }}
+          tag=v${{ needs.test.outputs.version }}
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" out/* --clobber
           else
-            # on main this also makes the tag, at the commit that was built
             gh release create "$tag" out/* --target "$GITHUB_SHA" --title "MC OS Launcher ${tag#v}" --generate-notes
           fi
 
-  release-flatpak:
-    needs: [build, flatpak, release]
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+  # slower (downloads Python, Qt and Java), so it's added to the release afterwards
+  appimage:
+    needs: test
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the AppImage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libfuse2 libegl1 libgl1 libxkbcommon0 libdbus-1-3
+          packaging/build-packages.sh "${{ needs.test.outputs.version }}" out appimage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MCOS-Launcher-AppImage
+          path: out/*.AppImage
+
+  release-appimage:
+    needs: [test, appimage, release]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: MCOS-Launcher-AppImage
           path: out
-          pattern: 'MCOS-Launcher-*'
-          merge-multiple: true
-      - name: Add the Flatpak to the release
+      - name: Add the AppImage to the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          ls -l out
-          gh release upload "v${{ needs.build.outputs.version }}" out/*.flatpak --clobber
+        run: gh release upload "v${{ needs.test.outputs.version }}" out/*.AppImage --clobber

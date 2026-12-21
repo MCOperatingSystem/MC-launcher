@@ -1,0 +1,13 @@
+Package: mcos-launcher
+Version: @VERSION@
+Architecture: amd64
+Section: games
+Priority: optional
+Depends: python3 (>= 3.10), python3-pyqt6, python3-pyqt6.qtwebengine, python3-xlib, xvfb, default-jre (>= 2:1.17) | java17-runtime | java21-runtime
+Installed-Size: @SIZE@
+Maintainer: Kinggregv2 <Kinggregv2@users.noreply.github.com>
+Homepage: https://github.com/MCOperatingSystem/MC-launcher
+Description: MC OS Minecraft launcher, with Prism Launcher to start the game
+ MC OS packs, Modrinth modpacks or your own pack with the Minecraft version and mod
+ loader you pick. The game and the Microsoft sign-in go through an unmodified Prism
+ Launcher, which comes with this package and never shows up on its own.

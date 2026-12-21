@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC OS Launcher: stands in for xdg-open for the hidden Prism Launcher, so the pages Prism opens
+# (the Microsoft sign-in) show up inside the launcher's window instead of a browser.
+if [ -n "$MCOS_LAUNCHER_URL_FILE" ] && [ -n "$1" ]; then
+    printf '%s\n' "$1" >> "$MCOS_LAUNCHER_URL_FILE"
+    exit 0
+fi
+# anything else: the real xdg-open (this folder left out of PATH)
+here=$(cd "$(dirname "$0")" && pwd)
+PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vx "$here" | paste -sd: -)
+exec xdg-open "$@"
