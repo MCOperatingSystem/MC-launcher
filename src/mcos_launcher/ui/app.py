@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The launcher's window: fullscreen, one screen at a time, mouse and keyboard (arrows, Enter, Esc)."""
 
+import base64
 import os
 import sys
 import time
@@ -11,7 +12,7 @@ from PyQt6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit, QSlider,
                              QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import __version__, content, instances, migrate, net, paths, shared, updater, xscreen
+from .. import __version__, content, instances, migrate, net, paths, shared, skins, updater, xscreen
 from ..prism import Prism
 from .account import AccountScreen
 from .common import STYLE, button, hbox, label, message, run_job
@@ -124,6 +125,25 @@ class KeyNav(QObject):
                 return False
             return move_focus(self.window, key)
         return False
+
+
+def head_picture(png, size):
+    """The player's Minecraft head from their skin: the face with the hat layer on top."""
+    from PyQt6.QtGui import QImage, QPainter
+    img = QImage.fromData(png)
+    if img.isNull() or img.width() < 64:
+        return None
+    scale = img.width() // 64
+    face = img.copy(8 * scale, 8 * scale, 8 * scale, 8 * scale)
+    hat = img.copy(40 * scale, 8 * scale, 8 * scale, 8 * scale)
+    out = QImage(8 * scale, 8 * scale, QImage.Format.Format_ARGB32)
+    out.fill(0)
+    p = QPainter(out)
+    p.drawImage(0, 0, face)
+    p.drawImage(0, 0, hat)
+    p.end()
+    return QPixmap.fromImage(out.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
+                                        Qt.TransformationMode.FastTransformation))
 
 
 class NoAccountScreen(Screen):
@@ -439,7 +459,27 @@ class Window(QWidget):
     def update_account(self):
         prism = Prism.find()
         account = prism.playable_account() if prism else None
-        self.account_button.setText(f"👤  {account['name']}" if account else "Sign in")
+        self.account_button.setText(f"  {account['name']}" if account else "Sign in")
+        self.account_button.setIcon(QIcon())
+        if not account:
+            return
+        skin = account.get("skin") or {}
+        name = account["name"]
+
+        def work(status):
+            if skin.get("data"):
+                return base64.b64decode(skin["data"])
+            if skin.get("url"):
+                return skins.texture(skin["url"])
+            return None
+
+        def done(png):
+            head = head_picture(png, 32) if png else None
+            if head is not None and self.account_button.text().strip() == name:
+                self.account_button.setIcon(QIcon(head))
+                self.account_button.setIconSize(head.size())
+
+        run_job(work, done, lambda e: None)
 
     def open_account(self):
         prism = Prism.find()
