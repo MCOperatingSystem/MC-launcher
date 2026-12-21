@@ -2,13 +2,16 @@
 """The launcher's window: fullscreen, one screen at a time, mouse and keyboard (arrows, Enter, Esc)."""
 
 import os
+import sys
+import time
+import traceback
 
 from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
 from PyQt6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit, QSlider,
                              QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import __version__, content, instances, migrate, net, paths, updater, xscreen
+from .. import __version__, content, instances, migrate, net, paths, shared, updater, xscreen
 from ..prism import Prism
 from .account import AccountScreen
 from .common import STYLE, button, hbox, label, message, run_job
@@ -34,6 +37,11 @@ class SettingsScreen(Screen):
             button("Open the launcher's folder", lambda: open_folder(paths.root())),
             button("Show Prism Launcher", self.show_prism),
             button("Report a problem", lambda: open_folder(ISSUES)), None))
+        self.outer.addWidget(label("Every pack shares one screenshots folder, one Flashback folder and the "
+                                   "same keybinds.", "dim"))
+        self.outer.addWidget(hbox(
+            button("Screenshots", lambda: self._open_shared(shared.screenshots_dir())),
+            button("Flashback replays", lambda: self._open_shared(shared.flashback_dir())), None))
         self.outer.addWidget(label("Prism Launcher starts the game for the MC OS Launcher. You never need it, "
                                    "but “Show Prism Launcher” opens its own window inside this one for anything "
                                    "it can do that this launcher can't.", "dim"))
@@ -52,6 +60,11 @@ class SettingsScreen(Screen):
         prism = Prism.find()
         self.prism_line.setText(f"Prism Launcher: {' '.join(prism.command)}" if prism
                                 else "Prism Launcher isn't installed.")
+
+    @staticmethod
+    def _open_shared(folder):
+        os.makedirs(folder, exist_ok=True)
+        open_folder(folder)
 
     def show_prism(self):
         prism = Prism.find()
@@ -113,6 +126,31 @@ class KeyNav(QObject):
         return False
 
 
+class NoAccountScreen(Screen):
+    """Play pressed with no Microsoft account: sign in, or play Minecraft's demo."""
+
+    def __init__(self, window):
+        super().__init__("Sign in to play", "The full game needs the Microsoft account you bought Minecraft "
+                                            "with. Without one you can play the demo.")
+        self.window = window
+        self.pack = None
+        self.sign_in = button("Sign in with Microsoft", self._sign_in, "primary")
+        self.demo = button("Play the demo", self._demo)
+        self.outer.addWidget(hbox(self.sign_in, self.demo, None))
+        self.outer.addStretch()
+
+    def show_for(self, pack):
+        self.pack = pack
+        self.sign_in.setFocus()
+
+    def _sign_in(self):
+        pack = self.pack
+        self.window.start_signin(lambda: self.window.play(pack))
+
+    def _demo(self):
+        self.window.play(self.pack, demo=True)
+
+
 class Window(QWidget):
     def __init__(self, fullscreen=True):
         super().__init__()
@@ -140,8 +178,17 @@ class Window(QWidget):
         self.account_button = button("Sign in", self.open_account, "flat")
         bl.addWidget(self.account_button)
         bl.addWidget(button("Settings", self.open_settings, "flat"))
-        bl.addWidget(button("✕  Close", self.close, "flat"))
+        # only on the home screen: elsewhere players took it for "close this screen"
+        self.close_button = button("✕  Quit", self.close, "flat")
+        bl.addWidget(self.close_button)
         lay.addWidget(bar)
+        self.problem = label("", "error")
+        self.problem.setStyleSheet("background: #3a1f1f; color: #ffb4ae; padding: 10px 24px;")
+        self.problem.hide()
+        lay.addWidget(self.problem)
+        self.problem_timer = QTimer(self)
+        self.problem_timer.setSingleShot(True)
+        self.problem_timer.timeout.connect(self.problem.hide)
 
         self.stack = QStackedWidget()
         lay.addWidget(self.stack, 1)
@@ -158,8 +205,9 @@ class Window(QWidget):
         self.signin = SignInScreen()
         self.account = AccountScreen()
         self.settings = SettingsScreen(self)
+        self.no_account = NoAccountScreen(self)
         for w in (self.home, self.new, self.mcos, self.modrinth, self.custom, self.pack, self.add, self.busy,
-                  self.play_screen, self.crash, self.signin, self.account, self.settings):
+                  self.play_screen, self.crash, self.signin, self.account, self.settings, self.no_account):
             self.stack.addWidget(w)
         self.history = []
         self.after_signin = None
@@ -175,6 +223,7 @@ class Window(QWidget):
         self.pack.play.connect(self.play)
         self.pack.add_content.connect(self.open_add)
         self.pack.deleted.connect(self.go_home)
+        self.home.delete_pack.connect(self.ask_delete)
         self.add.changed.connect(lambda: None)
         self.play_screen.done.connect(self.after_play)
         self.play_screen.needs_signin.connect(lambda: None)
@@ -206,11 +255,22 @@ class Window(QWidget):
             self.history.append(current)
         self.stack.setCurrentWidget(screen)
         self.back_button.setVisible(screen is not self.home and screen not in (self.busy, self.play_screen))
+        self.close_button.setVisible(screen is self.home)
         if screen is self.home:
             self.history.clear()
             self.home.refresh()
         elif screen is self.settings:
             self.settings.refresh()
+
+    def ask_delete(self, pack):
+        self.open_pack(pack)
+        self.pack.tab_buttons[3].click()
+        self.pack.settings.ask()
+
+    def show_problem(self, text):
+        self.problem.setText(text)
+        self.problem.show()
+        self.problem_timer.start(10000)
 
     def go_home(self):
         self.go(self.home, remember=False)
@@ -303,22 +363,24 @@ class Window(QWidget):
 
     # ---- playing ----
 
-    def play(self, pack):
+    def play(self, pack, demo=False):
         if pack is None:
             return
         self.current_pack = pack
         prism = Prism.find()
-        if prism and not prism.is_set_up():
-            self.start_signin(lambda: self.play(pack))
+        if prism and not demo and not prism.playable_account():
+            self.no_account.show_for(pack)
+            self.go(self.no_account)
             return
         self.go(self.play_screen)
-        self.play_screen.play(pack)
+        self.play_screen.play(pack, demo=demo)
 
     def after_play(self, result):
         self.show_again()
         kind = result.get("result")
         if kind == "signin":
-            self.start_signin(lambda: self.play(self.current_pack))
+            self.no_account.show_for(self.current_pack)
+            self.go(self.no_account)
         elif kind in ("crashed", "failed", "stuck") and (result.get("problems") or kind != "crashed"):
             self.crash.show_result(self.current_pack, result)
             self.go(self.crash, remember=False)
@@ -352,14 +414,25 @@ class Window(QWidget):
 
     def signed_in(self, ok):
         then, self.after_signin = self.after_signin, None
-        self.update_account()
         self.after_prism_changes()
         if ok and then:
             then()
         elif ok:
             self.open_account()
         else:
-            self.back()
+            self.leave_signin()
+
+    def leave_signin(self):
+        """Back to where the player was before signing in (back() on the sign-in screen cancels it,
+        which comes here)."""
+        while self.history:
+            screen = self.history.pop()
+            if screen not in (self.busy, self.play_screen, self.crash, self.signin):
+                if screen is self.pack and self.current_pack:
+                    self.pack.show_pack(self.current_pack)
+                self.go(screen, remember=False)
+                return
+        self.go_home()
 
     def after_prism_changes(self):
         self.update_account()
@@ -385,6 +458,7 @@ class Window(QWidget):
             self.signin.stop(False)
         xscreen.shared().stop()
         super().closeEvent(e)
+        QApplication.instance().quit()
 
 
 def startup():
@@ -403,13 +477,47 @@ def startup():
     instances.empty_trash()
 
 
+def log_file():
+    folder = os.path.join(paths.root(), "logs")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, "launcher.log")
+
+
+def keep_running(kind, value, tb):
+    """A mistake in the launcher must never close it (PyQt would end the program): write it down,
+    say so in plain words, carry on."""
+    text = "".join(traceback.format_exception(kind, value, tb))
+    sys.stderr.write(text)
+    try:
+        with open(log_file(), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
+    except OSError:
+        pass
+    app = QApplication.instance()
+    window = getattr(app, "window", None)
+    if window is not None:
+        try:
+            window.show_problem("Something went wrong there, but you can keep going. "
+                                "If it keeps happening, report it from Settings.")
+        except Exception:
+            pass
+
+
 def main(argv):
     windowed = "--window" in argv
+    sys.excepthook = keep_running
+    try:  # a log from the last run, small
+        if os.path.getsize(log_file()) > 2_000_000:
+            os.replace(log_file(), log_file() + ".old")
+    except OSError:
+        pass
     # the sign-in browser (QtWebEngine) is made later; Qt needs this set before the app starts
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app = QApplication([argv[0]] + [a for a in argv[1:] if a.startswith("-platform")])
     app.setApplicationName("MC OS Launcher")
     app.setDesktopFileName("mcos-launcher")
+    # the window hides while Minecraft runs: only the Close button ends the launcher
+    app.setQuitOnLastWindowClosed(False)
     font = app.font()
     font.setPixelSize(17)
     app.setFont(font)

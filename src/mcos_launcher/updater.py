@@ -22,7 +22,7 @@ from .prism import CRASHED, Prism
 MAX_NEWER = 8
 BACKUPS_KEPT = 3
 MAX_WORLD = 2 * 1024 ** 3
-NOT_COPIED = {"saves", "logs", "crash-reports", "screenshots", "backups", ".cache", "debug", "natives", "bin",
+NOT_COPIED = {"saves", "logs", "crash-reports", "screenshots", "flashback", "backups", ".cache", "debug", "natives", "bin",
               ".fabric", "mcos-icon.png"}
 TITLE_SCREEN = re.compile(r"Sound engine started|OpenAL initialized|Created: \d+x\d+x\d+ minecraft:textures/atlas/")
 IN_WORLD = re.compile(r"joined the game")

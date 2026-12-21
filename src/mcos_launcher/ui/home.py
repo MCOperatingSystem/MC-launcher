@@ -3,7 +3,7 @@
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QMenu, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from .. import instances
 from .common import PANEL, Tile, button, default_pack_picture, label, rounded
@@ -19,6 +19,7 @@ def pack_picture(pack):
 class HomeScreen(QWidget):
     open_pack = pyqtSignal(object)
     play_pack = pyqtSignal(object)
+    delete_pack = pyqtSignal(object)
     new_pack = pyqtSignal(str)  # "", "mcos", "modrinth" or "custom"
 
     def __init__(self, parent=None):
@@ -111,12 +112,23 @@ class HomeScreen(QWidget):
         for p in packs:
             t = Tile(p.name, p.describe(), pack_picture(p), size=(240, 280))
             t.clicked.connect(lambda _=False, pk=p: self.open_pack.emit(pk))
+            t.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            t.customContextMenuRequested.connect(lambda pos, pk=p, tile=t: self._menu(pk, tile, pos))
             tiles.append(t)
         self.grid.set_tiles(tiles)
         if packs:
             self.play_button.setFocus()
         else:
             self.welcome.findChild(Tile).setFocus()
+
+    def _menu(self, pack, tile, pos):
+        """Right-click on a pack: play, open, delete."""
+        menu = QMenu(self)
+        menu.addAction("▶  Play", lambda: self.play_pack.emit(pack))
+        menu.addAction("Mods and settings", lambda: self.open_pack.emit(pack))
+        menu.addSeparator()
+        menu.addAction("Delete this pack…", lambda: self.delete_pack.emit(pack))
+        menu.exec(tile.mapToGlobal(pos))
 
     def _play_hero(self):
         if self.hero_pack:
