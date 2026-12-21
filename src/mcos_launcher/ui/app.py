@@ -27,6 +27,11 @@ from .stream import StreamView
 ISSUES = "https://github.com/MCOperatingSystem/MC-launcher/issues/new"
 
 
+def open_shared(folder):
+    os.makedirs(folder, exist_ok=True)
+    open_folder(folder)
+
+
 class SettingsScreen(Screen):
     def __init__(self, window):
         super().__init__("Settings")
@@ -38,11 +43,6 @@ class SettingsScreen(Screen):
             button("Open the launcher's folder", lambda: open_folder(paths.root())),
             button("Show Prism Launcher", self.show_prism),
             button("Report a problem", lambda: open_folder(ISSUES)), None))
-        self.outer.addWidget(label("Every pack shares one screenshots folder, one Flashback folder and the "
-                                   "same keybinds.", "dim"))
-        self.outer.addWidget(hbox(
-            button("Screenshots", lambda: self._open_shared(shared.screenshots_dir())),
-            button("Flashback replays", lambda: self._open_shared(shared.flashback_dir())), None))
         self.outer.addWidget(label("Prism Launcher starts the game for the MC OS Launcher. You never need it, "
                                    "but “Show Prism Launcher” opens its own window inside this one for anything "
                                    "it can do that this launcher can't.", "dim"))
@@ -61,11 +61,6 @@ class SettingsScreen(Screen):
         prism = Prism.find()
         self.prism_line.setText(f"Prism Launcher: {' '.join(prism.command)}" if prism
                                 else "Prism Launcher isn't installed.")
-
-    @staticmethod
-    def _open_shared(folder):
-        os.makedirs(folder, exist_ok=True)
-        open_folder(folder)
 
     def show_prism(self):
         prism = Prism.find()
@@ -195,6 +190,9 @@ class Window(QWidget):
         logo.setToolTip("MC OS Launcher")
         bl.addWidget(logo)
         bl.addStretch()
+        # every pack's screenshots and Flashback replays, one press away
+        bl.addWidget(button("Screenshots", lambda: open_shared(shared.screenshots_dir()), "flat"))
+        bl.addWidget(button("Replays", lambda: open_shared(shared.flashback_dir()), "flat"))
         self.account_button = button("Sign in", self.open_account, "flat")
         bl.addWidget(self.account_button)
         bl.addWidget(button("Settings", self.open_settings, "flat"))
@@ -239,6 +237,9 @@ class Window(QWidget):
         self.new.chosen.connect(self.choose_new)
         self.mcos.install.connect(self.install_mcos)
         self.modrinth.install.connect(self.install_modrinth)
+        self.modrinth.import_file.connect(
+            lambda path: self._install(f"Importing {os.path.basename(path)}",
+                                       lambda status: content.install_mrpack_file(path, status)))
         self.custom.create.connect(self.install_custom)
         self.pack.play.connect(self.play)
         self.pack.add_content.connect(self.open_add)

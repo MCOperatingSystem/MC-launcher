@@ -3,7 +3,9 @@
 packs (MC OS packs, Modrinth modpacks, custom packs)."""
 
 import io
+import json
 import os
+import shutil
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
@@ -238,6 +240,26 @@ def mcos_pack_versions(entry, defaults, status=_noop):
     return [v for v in releases if v in (supported or set())]
 
 
+def held_back(entry, defaults, minecraft):
+    """When an MC OS pack isn't on the newest Minecraft: {"minecraft": next version, "mods": [names]} of the
+    required mods that have no release for it yet (" (only a beta)" when they have a beta), else None."""
+    # the next Minecraft up is the one the player is waiting for
+    newer = [v for v in versions.releases() if versions.version_key(v) > versions.version_key(minecraft or "0")]
+    if not newer:
+        return None
+    newest = min(newer, key=versions.version_key)
+    loaders = modrinth.mod_loaders(entry.get("loader", "fabric"))
+    missing = []
+    for m in _required(entry, defaults):
+        types = {v.get("version_type") for v in modrinth.versions(m["id"], loaders)
+                 if newest in v.get("game_versions", [])}
+        if "release" in types or (m.get("allowBeta") and "beta" in types):
+            continue
+        name = m.get("name") or modrinth.project(m["id"]).get("title") or m["id"]
+        missing.append(name + (" (only a beta)" if "beta" in types else ""))
+    return {"minecraft": newest, "mods": missing} if missing else None
+
+
 def install_mcos_pack(entry, defaults, minecraft=None, status=_noop):
     """Makes a pack from an MC OS pack entry (packs.json)."""
     if entry.get("modrinth"):
@@ -277,22 +299,23 @@ def install_mcos_pack(entry, defaults, minecraft=None, status=_noop):
                     raise
         status(f"Downloading mods ({len(mods)}/{len(mods)})…")
         ensure_keybinds(pack, _noop)
+        try:
+            pack.set(heldBack=held_back(entry, defaults, minecraft))
+        except net.NetError:
+            pass
     except BaseException:
         net.rmtree(pack.folder)
         raise
     return pack
 
 
-def install_mrpack(version, project=None, status=_noop, kind="modrinth"):
-    """Makes a pack from a Modrinth modpack version (.mrpack)."""
-    f = modrinth.primary_file(version)
-    status("Downloading the modpack…")
-    raw = net.get_bytes(f["url"], timeout=120)
+def read_mrpack(raw):
+    """(zip, index, minecraft, loader, loader version) of a .mrpack file's bytes."""
     try:
         z = zipfile.ZipFile(io.BytesIO(raw))
-        index = __import__("json").loads(z.read("modrinth.index.json").decode("utf-8"))
+        index = json.loads(z.read("modrinth.index.json").decode("utf-8"))
     except (zipfile.BadZipFile, KeyError, ValueError):
-        raise InstallError("The modpack's file is damaged. Try again, or pick another version.") from None
+        raise InstallError("That isn't a Modrinth modpack (.mrpack), or the file is damaged.") from None
     deps = index.get("dependencies", {})
     minecraft = deps.get("minecraft")
     loader, loader_version = None, None
@@ -302,11 +325,23 @@ def install_mrpack(version, project=None, status=_noop, kind="modrinth"):
             loader, loader_version = name, deps[key]
     if not minecraft:
         raise InstallError("The modpack doesn't say which Minecraft version it's for.")
+    return z, index, minecraft, loader, loader_version
+
+
+def install_mrpack(version, project=None, status=_noop, kind="modrinth", raw=None):
+    """Makes a pack from a Modrinth modpack version (.mrpack), or from a file's bytes (raw)."""
+    if raw is None:
+        f = modrinth.primary_file(version)
+        status("Downloading the modpack…")
+        raw = net.get_bytes(f["url"], timeout=120)
+    z, index, minecraft, loader, loader_version = read_mrpack(raw)
+    version = version or {}
     name = (project or {}).get("title") or index.get("name") or "Modpack"
     pack = instances.create(name, minecraft, loader, loader_version, kind=kind,
                             source={"projectId": version.get("project_id"), "versionId": version.get("id"),
-                                    "version": version.get("version_number")},
-                            description=(project or {}).get("description"), autoUpdate=False)
+                                    "version": version.get("version_number") or index.get("versionId")},
+                            description=(project or {}).get("description") or index.get("summary"),
+                            autoUpdate=False)
     try:
         files = [x for x in index.get("files", []) if (x.get("env") or {}).get("client") != "unsupported"]
         root = os.path.realpath(pack.folder)
@@ -372,6 +407,149 @@ def install_mrpack(version, project=None, status=_noop, kind="modrinth"):
         net.rmtree(pack.folder)
         raise
     return pack
+
+
+def install_mrpack_file(path, status=_noop):
+    """A new pack from a .mrpack file on the computer."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        raise InstallError(f"Couldn't read that file: {e.strerror}.") from None
+    return install_mrpack(None, None, status, raw=raw)
+
+
+# ---- putting a whole modpack into a pack that already exists ----
+
+def can_merge(pack, minecraft, loader):
+    """None when a modpack for this Minecraft and loader fits the pack, else why not."""
+    fits = loader in (None, pack.loader) or (pack.loader == "quilt" and loader == "fabric")
+    if minecraft == pack.minecraft and fits:
+        return None
+    what = f"Minecraft {minecraft}" + (f" with {instances.LOADER_NAMES.get(loader, loader)}" if loader else "")
+    return f"That modpack is for {what}, but {pack.name} is {pack.describe()}."
+
+
+def merge_modrinth_pack(pack, project_id, title=None, status=_noop):
+    """Merges the right version of a Modrinth modpack into the pack."""
+    status("Finding the right version…")
+    v = modrinth.best_version(project_id, modrinth.mod_loaders(pack.loader) or None, pack.minecraft)
+    if not v:
+        raise InstallError(f"{title or 'That modpack'} doesn't have a version for {pack.describe()}.")
+    status("Downloading the modpack…")
+    raw = net.get_bytes(modrinth.primary_file(v)["url"], timeout=120)
+    return merge_mrpack(pack, raw, status, title=title, source={"projectId": project_id, "versionId": v["id"]})
+
+
+def merge_mrpack_file(pack, path, status=_noop):
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        raise InstallError(f"Couldn't read that file: {e.strerror}.") from None
+    return merge_mrpack(pack, raw, status, title=os.path.basename(path))
+
+
+def merge_mrpack(pack, raw, status=_noop, title=None, source=None):
+    """Adds a modpack's mods, resource packs, shaders and settings to an existing pack.
+    A mod both have: the newer version stays. Files the pack already has (settings) stay as they are.
+    Returns {"added": n, "newer": n, "kept": n}."""
+    from . import crash
+    z, index, minecraft, loader, _ = read_mrpack(raw)
+    why = can_merge(pack, minecraft, loader)
+    if why:
+        raise InstallError(why)
+    title = title or index.get("name") or "the modpack"
+    root = os.path.realpath(pack.folder)
+    work = os.path.join(pack.folder, ".mcos-merge")
+    net.rmtree(work)
+    os.makedirs(work)
+    roots = [root] + [os.path.realpath(instances.shared_folder(k)) for k in instances.SHARED_KINDS]
+
+    def safe(rel):
+        dest = os.path.realpath(os.path.join(pack.folder, rel))
+        return dest if any(dest.startswith(r + os.sep) for r in roots) and ".mcos-merge" not in rel else None
+
+    staged = []  # (rel path, file in work)
+    try:
+        files = [x for x in index.get("files", []) if (x.get("env") or {}).get("client") != "unsupported"]
+        done = [0]
+
+        def get(x):
+            if not safe(x["path"]):
+                return None
+            tmp = os.path.join(work, "files", x["path"])
+            last = None
+            for url in x.get("downloads") or []:
+                try:
+                    net.download(url, tmp, sha1=x.get("hashes", {}).get("sha1"),
+                                 sha512=x.get("hashes", {}).get("sha512"))
+                    break
+                except net.NetError as e:
+                    last = e
+            else:
+                raise last or InstallError(f"{os.path.basename(x['path'])} has nowhere to download it from.")
+            done[0] += 1
+            status(f"Downloading mods ({done[0]}/{len(files)})…")
+            return x["path"], tmp
+
+        with ThreadPoolExecutor(6) as pool:
+            staged += [r for r in pool.map(get, files) if r]
+        for prefix in ("overrides/", "client-overrides/"):
+            for member in z.infolist():
+                if not member.filename.startswith(prefix) or member.is_dir():
+                    continue
+                rel = member.filename[len(prefix):]
+                if not rel or not safe(rel):
+                    continue
+                tmp = os.path.join(work, "over", rel)
+                os.makedirs(os.path.dirname(tmp), exist_ok=True)
+                with z.open(member) as src, open(tmp, "wb") as out:
+                    shutil.copyfileobj(src, out)
+                staged.append((rel, tmp))
+
+        status("Merging…")
+        for k in instances.SHARED_KINDS:
+            pack.content_folder(k)
+        have = {}
+        for m in pack.content("mods"):
+            for i in crash.read_jar(m["path"], classes=False).ids:
+                have.setdefault(i, m)
+        counts = {"added": 0, "newer": 0, "kept": 0}
+        for rel, tmp in staged:
+            parts = rel.replace("\\", "/").split("/")
+            dest = safe(rel)
+            if parts[0] == "mods" and len(parts) == 2 and parts[1].lower().endswith(".jar"):
+                new = crash.read_jar(tmp, classes=False)
+                old = next((have[i] for i in new.ids if i in have), None)
+                if old:
+                    old_version = crash.read_jar(old["path"], classes=False).version
+                    if crash.compare_versions(new.version, old_version) <= 0:
+                        counts["kept"] += 1
+                        continue
+                    pack.delete_file("mods", old["file"])
+                    counts["newer"] += 1
+                else:
+                    counts["added"] += 1
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.move(tmp, dest)
+                pack.remember("mods", parts[1], source="pack")
+                for i in new.ids:
+                    have[i] = {"file": parts[1], "path": dest}
+                continue
+            if os.path.exists(dest):
+                continue  # the pack's own settings, resource packs... stay
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.move(tmp, dest)
+            if parts[0] in ("resourcepacks", "shaderpacks") and len(parts) == 2:
+                counts["added"] += 1
+        merged = pack.data.get("merged", [])
+        merged.append(dict(source or {}, name=title))
+        pack.set(merged=merged)
+        status(f"Merged {title}.")
+        return counts
+    finally:
+        net.rmtree(work)
 
 
 def install_custom(name, minecraft, loader=None, loader_version=None, status=_noop):

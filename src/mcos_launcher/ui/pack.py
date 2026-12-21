@@ -5,15 +5,15 @@ import os
 import subprocess
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
+from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
                              QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import content, crash, curseforge, instances, mcos_mods, modrinth, net, updater
-from .common import (Row, button, default_pack_picture, hbox, images, label, message, nice_count, rounded,
-                     run_job, search_box)
+from .. import content, crash, curseforge, instances, mcos_mods, modrinth, net, updater, versions
+from .common import (Row, button, hbox, images, label, letter_picture, message, nice_count, rounded, run_job,
+                     search_box)
 from .home import pack_picture
 
-KIND_NAMES = {"mods": "Mods", "resourcepack": "Resource packs", "shaderpack": "Shaders"}
+KIND_NAMES = {"mods": "Mods", "resourcepack": "Resource packs", "shaderpack": "Shaders", "modpack": "Modpacks"}
 
 
 def open_folder(path):
@@ -89,6 +89,10 @@ class PackScreen(QWidget):
         self.name.setText(p.name)
         played = p.data.get("playSeconds", 0)
         extra = f" · played {played // 3600} h" if played >= 3600 else ""
+        held = p.data.get("heldBack") or {}
+        if held.get("mods") and versions.version_key(held["minecraft"]) > versions.version_key(p.minecraft):
+            extra += (f"\nMinecraft {held['minecraft']} waits for {', '.join(held['mods'])}. "
+                      "The pack moves up by itself once it's out.")
         self.detail.setText(p.describe() + extra)
         self.pic.setPixmap(rounded(pack_picture(p), 120, 16))
         for l in self.lists.values():
@@ -146,7 +150,12 @@ class ContentList(QWidget):
         self.update_button = button("Update all", self.update_all)
         self.folder = button("Open folder", lambda: open_folder(content.folder_for(screen.pack, kind)))
         self.note = label("", "dim")
-        lay.addWidget(hbox(self.add, self.update_button, self.folder, self.note, None))
+        extra = []
+        if kind == "mods":
+            # another modpack's mods and settings, into this pack
+            self.merge = button("Merge a modpack in", lambda: screen.add_content.emit(screen.pack, "modpack"))
+            extra.append(self.merge)
+        lay.addWidget(hbox(self.add, *extra, self.update_button, self.folder, self.note, None))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         self.body = QWidget()
@@ -333,6 +342,15 @@ def delete_pack(pack):
     return None
 
 
+def merged_text(name, counts):
+    bits = [f"{counts['added']} new"]
+    if counts["newer"]:
+        bits.append(f"{counts['newer']} swapped for newer versions")
+    if counts["kept"]:
+        bits.append(f"{counts['kept']} already here")
+    return f"Merged {name}: " + ", ".join(bits) + "."
+
+
 class AddContentScreen(QWidget):
     """Search Modrinth, CurseForge or MC OS's own mods and add them to a pack."""
     changed = pyqtSignal()
@@ -359,7 +377,8 @@ class AddContentScreen(QWidget):
         self.sources.idClicked.connect(lambda _: self.search())
         self.box = search_box("Search", lambda _: self.search())
         self.box.setMinimumWidth(500)
-        lay.addWidget(hbox(*self.source_buttons, 20, self.box, None, spacing=4))
+        self.from_file = button("From a file…", self.merge_file)
+        lay.addWidget(hbox(*self.source_buttons, 20, self.box, self.from_file, None, spacing=4))
         self.note = label("", "dim")
         lay.addWidget(self.note)
         scroll = QScrollArea()
@@ -374,9 +393,11 @@ class AddContentScreen(QWidget):
     def open(self, pack, kind):
         self.pack = pack
         self.kind = kind
-        self.title.setText(f"Add {KIND_NAMES[kind].lower()} to {pack.name}")
-        # CurseForge can't tell which shaders work with Iris
-        self.source_buttons[1].setVisible(curseforge.available() and kind != "shaderpack")
+        self.title.setText(f"Merge a modpack into {pack.name}" if kind == "modpack"
+                           else f"Add {KIND_NAMES[kind].lower()} to {pack.name}")
+        # CurseForge can't tell which shaders work with Iris; modpacks come from Modrinth (.mrpack)
+        self.source_buttons[1].setVisible(curseforge.available() and kind not in ("shaderpack", "modpack"))
+        self.from_file.setVisible(kind == "modpack")
         self.source_buttons[2].setVisible(kind == "mods")
         self.source_buttons[0].setChecked(True)
         self.box.clear()
@@ -397,7 +418,9 @@ class AddContentScreen(QWidget):
         gen = self.generation
         source, query, pack, kind = self.source(), self.box.text(), self.pack, self.kind
         self._clear()
-        self.note.setText(f"Only what works with {pack.describe()} is shown.")
+        self.note.setText(f"Only what works with {pack.describe()} is shown." + (
+            " Its mods join this pack's (where both have a mod, the newer one stays) and this pack's own "
+            "settings are kept." if kind == "modpack" else ""))
         self.list.addWidget(label("Searching…", "dim"))
 
         def work(status):
@@ -413,18 +436,20 @@ class AddContentScreen(QWidget):
             if gen != self.generation:
                 return
             self._clear()
-            have = {m.get("projectId") for m in pack.content(kind)}
+            have = ({m.get("projectId") for m in pack.data.get("merged", [])} if kind == "modpack"
+                    else {m.get("projectId") for m in pack.content(kind)})
             if not hits:
                 self.list.addWidget(label("Nothing found.", "dim"))
             for h in hits:
-                add = button("Added ✓" if h["id"] in have else "Add", None, None if h["id"] in have else "primary")
+                verb = "Merge" if kind == "modpack" else "Add"
+                add = button(f"{verb}d ✓" if h["id"] in have else verb, None, None if h["id"] in have else "primary")
                 add.setEnabled(h["id"] not in have)
                 add.clicked.connect(lambda _=False, hit=h, b=add: self.add(source, hit, b))
                 by = f"by {h['author']}" if h.get("author") else ""
                 downloads = f"{nice_count(h['downloads'])} downloads" if h.get("downloads") else ""
                 detail = h.get("description", "")
                 extra = " · ".join(x for x in (by, downloads) if x)
-                row = Row(h["title"], detail + ("\n" + extra if extra else ""), default_pack_picture(), [add], 56)
+                row = Row(h["title"], detail + ("\n" + extra if extra else ""), letter_picture(h["title"]), [add], 56)
                 images().get(h.get("icon"), row.set_picture)
                 self.list.addWidget(row)
             self.list.addStretch()
@@ -432,10 +457,43 @@ class AddContentScreen(QWidget):
         run_job(work, show, lambda e: gen == self.generation and (self._clear(),
                                                                   self.list.addWidget(label(message(e), "error"))))
 
+    def merge_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a modpack", os.path.expanduser("~"),
+                                              "Modrinth modpacks (*.mrpack *.zip)")
+        if not path:
+            return
+        pack = self.pack
+        self.from_file.setEnabled(False)
+
+        def done(counts):
+            self.from_file.setEnabled(True)
+            self.note.setText(merged_text(os.path.basename(path), counts))
+            self.changed.emit()
+
+        def failed(e):
+            self.from_file.setEnabled(True)
+            self.note.setText(message(e))
+
+        run_job(lambda status: content.merge_mrpack_file(pack, path, status), done, failed, self.note.setText)
+
     def add(self, source, hit, b):
         b.setEnabled(False)
-        b.setText("Adding…")
+        b.setText("Merging…" if self.kind == "modpack" else "Adding…")
         pack, kind = self.pack, self.kind
+        if kind == "modpack":
+            def merged(counts):
+                b.setText("Merged ✓")
+                self.note.setText(merged_text(hit["title"], counts))
+                self.changed.emit()
+
+            def not_merged(e):
+                b.setEnabled(True)
+                b.setText("Merge")
+                self.note.setText(message(e))
+
+            run_job(lambda status: content.merge_modrinth_pack(pack, hit["id"], hit["title"], status), merged,
+                    not_merged, self.note.setText)
+            return
 
         def work(status):
             if source == "modrinth":

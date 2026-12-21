@@ -165,6 +165,10 @@ class PlayScreen(QWidget):
         except Exception:
             pass  # offline, or no Iris for this Minecraft yet: plays without shaders
         try:
+            crash.settle_conflicts(pack, b.status.emit)
+        except Exception:
+            pass  # the crash helper deals with it if the game won't start
+        try:
             shared.link_folders(pack)
             shared.keybinds_in(pack)
             shared.fullscreen_by_default(pack)
@@ -291,11 +295,18 @@ class CrashScreen(QWidget):
             actions = []
             mod = p.mod if p.kind in ("mod_crashed", "wrong_minecraft", "incompatible", "other_version",
                                       "missing_mod", "java_too_old") else None
+            offers = []
             if mod and crash.jar_of(pack, mod):
-                actions.append(button(f"Turn off {p.mod_name or mod}", lambda _=False, m=mod, b=box: self.turn_off(m, b)))
+                offers.append((mod, p.mod_name or mod))
             if p.kind == "incompatible" and p.other and crash.jar_of(pack, p.other):
-                actions.append(button(f"Turn off {p.other_name or p.other}",
-                                      lambda _=False, m=p.other, b=box: self.turn_off(m, b)))
+                offers.append((p.other, p.other_name or p.other))
+            for mod_id, name in offers:
+                # a mod others need goes off only together with them
+                needing = crash.needs_it(pack, mod_id)
+                ids = [mod_id] + [i for i, _ in needing]
+                text = f"Turn off {name}" if not needing else \
+                    f"Turn off {name} and {', '.join(n for _, n in needing)}"
+                actions.append(button(text, lambda _=False, m=ids, b=box: self.turn_off(m, b)))
             if p.kind == "broken_config" and p.file:
                 actions.append(button("Reset this settings file", lambda _=False, f=p.file, b=box: self.reset(f, b)))
             if actions:
@@ -314,9 +325,10 @@ class CrashScreen(QWidget):
         latest = os.path.join(self.pack.folder, "logs", "latest.log")
         open_folder(latest if os.path.exists(latest) else self.pack.folder)
 
-    def turn_off(self, mod, box):
-        name = crash.turn_off(self.pack, mod)
-        box.layout().addWidget(label(f"{name} is turned off. Turn it back on in the pack's Mods." if name
+    def turn_off(self, mods, box):
+        names = [n for n in (crash.turn_off(self.pack, m) for m in mods) if n]
+        box.layout().addWidget(label(f"{' and '.join(names)} {'is' if len(names) == 1 else 'are'} turned off. "
+                                     "Turn them back on in the pack's Mods." if names
                                      else "That mod wasn't found.", "dim"))
 
     def reset(self, file, box):

@@ -7,7 +7,7 @@ pkgdesc='MC OS Minecraft launcher, with Prism Launcher to start the game'
 arch=('any')
 url='https://github.com/MCOperatingSystem/MC-launcher'
 license=('GPL-3.0-or-later')
-depends=('python' 'python-pyqt6' 'python-pyqt6-webengine' 'python-xlib' 'xorg-server-xvfb'
+depends=('python' 'python-pyqt6' 'qt6-imageformats' 'python-pyqt6-webengine' 'python-xlib' 'xorg-server-xvfb'
          'prismlauncher' 'java-runtime>=17')
 
 package() {

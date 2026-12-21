@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Making a pack: MC OS packs, Modrinth modpacks, or a custom pack (version + mod loader)."""
 
+import os
 import re
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QProgressBar, QScrollArea,
+from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QProgressBar, QScrollArea,
                              QVBoxLayout, QWidget)
 
 from .. import content, instances, modrinth, versions
-from .common import Row, Tile, button, default_pack_picture, hbox, images, label, message, nice_count, run_job, search_box
+from .common import (Row, Tile, button, default_pack_picture, hbox, images, label, letter_picture, message, nice_count,
+                     run_job, search_box)
 
 
 class Screen(QWidget):
@@ -168,6 +170,7 @@ class McosPacksScreen(Screen):
 
 class ModrinthPacksScreen(Screen):
     install = pyqtSignal(object, object)  # project hit, minecraft or None
+    import_file = pyqtSignal(str)  # a .mrpack on the computer
 
     def __init__(self):
         super().__init__("Modrinth modpacks")
@@ -175,7 +178,7 @@ class ModrinthPacksScreen(Screen):
         self.version = QComboBox()
         self.version.addItem("Any Minecraft version", None)
         self.version.currentIndexChanged.connect(lambda _: self.refresh())
-        self.outer.addWidget(hbox(self.search, self.version))
+        self.outer.addWidget(hbox(self.search, self.version, button("Import a file…", self._pick_file), None))
         self.search.setMinimumWidth(500)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -186,6 +189,12 @@ class ModrinthPacksScreen(Screen):
         self.outer.addWidget(scroll, 1)
         self.job = None
         self.loaded_versions = False
+
+    def _pick_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a modpack", os.path.expanduser("~"),
+                                              "Modrinth modpacks (*.mrpack *.zip)")
+        if path:
+            self.import_file.emit(path)
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -223,7 +232,7 @@ class ModrinthPacksScreen(Screen):
             get = button("Get", None, "primary")
             get.clicked.connect(lambda _=False, hit=h: self.install.emit(hit, self.version.currentData()))
             row = Row(h["title"], f"{h['description']}\nby {h['author']} · {nice_count(h['downloads'])} downloads",
-                      default_pack_picture(), [get], 64)
+                      letter_picture(h.get("title")), [get], 64)
             images().get(h["icon"], row.set_picture)
             self.list.addWidget(row)
         self.list.addStretch()

@@ -62,12 +62,33 @@ KNOWN_SLUGS = {"fabric": "fabric-api", "fabric-api": "fabric-api", "cloth-config
 
 
 class ModJar:
-    def __init__(self, file, path, ids, names, packages):
+    def __init__(self, file, path, ids, names, packages, version=None, depends=None, breaks=None):
         self.file, self.path, self.ids, self.names, self.packages = file, path, ids, names, packages
+        self.version = version
+        self.depends = depends or {}  # mod id -> version ranges (any one of them)
+        self.breaks = breaks or {}
 
 
-def read_jar(path):
+def _ranges(value):
+    if isinstance(value, list):
+        return [v for v in value if isinstance(v, str)] or ["*"]
+    return [value] if isinstance(value, str) else ["*"]
+
+
+def _quilt_ranges(entries):
+    out = {}
+    for e in entries or []:
+        if isinstance(e, str):
+            out[e.split("@")[0].lower()] = ["*"]
+        elif isinstance(e, dict) and e.get("id"):
+            v = e.get("versions", "*")
+            out[e["id"].split(":")[-1].lower()] = _ranges(v.get("any") if isinstance(v, dict) else v)
+    return out
+
+
+def read_jar(path, classes=True):
     ids, names, packages = set(), [], set()
+    version, depends, breaks = None, {}, {}
     try:
         with zipfile.ZipFile(path) as z:
             for meta in ("fabric.mod.json", "quilt.mod.json"):
@@ -79,10 +100,16 @@ def read_jar(path):
                     if meta == "quilt.mod.json":
                         data = data.get("quilt_loader", {})
                         name = (data.get("metadata") or {}).get("name")
+                        depends.update(_quilt_ranges(data.get("depends")))
+                        breaks.update(_quilt_ranges(data.get("breaks")))
                     else:
                         name = data.get("name")
+                        for key, into in (("depends", depends), ("breaks", breaks)):
+                            if isinstance(data.get(key), dict):
+                                into.update({k.lower(): _ranges(v) for k, v in data[key].items()})
                     if data.get("id"):
                         ids.add(data["id"].lower())
+                        version = version or (str(data["version"]) if data.get("version") else None)
                     if name:
                         names.append(name)
             for meta in ("META-INF/mods.toml", "META-INF/neoforge.mods.toml"):
@@ -90,12 +117,82 @@ def read_jar(path):
                     text = z.read(meta).decode("utf-8", "replace")
                     ids.update(i.lower() for i in re.findall(r'modId\s*=\s*"([^"]+)"', text))
                     names += re.findall(r'displayName\s*=\s*"([^"]+)"', text)
-            for n in z.namelist():
+            for n in (z.namelist() if classes else ()):
                 if n.endswith(".class") and "/" in n and not n.startswith("META-INF"):
                     packages.add(".".join(n.split("/")[:-1]))
     except (zipfile.BadZipFile, OSError, KeyError):
         pass
-    return ModJar(os.path.basename(path), path, ids, names, packages)
+    return ModJar(os.path.basename(path), path, ids, names, packages, version, depends, breaks)
+
+
+# ---- Fabric version ranges ("<=1.11.4", ">=0.9 <1.0", "1.2.x", "^1.2", "~1.2", "*") ----
+
+def _parts(v):
+    v = (v or "").split("+", 1)[0]
+    main, _, pre = v.partition("-")
+    out = []
+    for x in main.split("."):
+        out.append((0, int(x), "") if x.isdigit() else (1, 0, x))
+    return out, pre
+
+
+def compare_versions(a, b):
+    (pa, prea), (pb, preb) = _parts(a), _parts(b)
+    n = max(len(pa), len(pb))
+    pa += [(0, 0, "")] * (n - len(pa))
+    pb += [(0, 0, "")] * (n - len(pb))
+    if pa != pb:
+        return -1 if pa < pb else 1
+    if prea == preb:
+        return 0
+    if not prea or not preb:  # a release is newer than its betas
+        return 1 if not prea else -1
+    return -1 if prea < preb else 1
+
+
+def _term(version, term):
+    term = term.strip()
+    if term in ("*", ""):
+        return True
+    for op in (">=", "<=", ">", "<", "=", "^", "~"):
+        if term.startswith(op):
+            want = term[len(op):].strip()
+            c = compare_versions(version, want)
+            if op == ">=":
+                return c >= 0
+            if op == "<=":
+                return c <= 0
+            if op == ">":
+                return c > 0
+            if op == "<":
+                return c < 0
+            if op == "=":
+                return c == 0
+            keep = 1 if op == "^" else 2
+            head = [x[1] if x[0] == 0 else x[2] for x in _parts(version)[0][:keep]]
+            return c >= 0 and head == [x[1] if x[0] == 0 else x[2] for x in _parts(want)[0][:keep]]
+    if ".x" in term or term.endswith(".X"):
+        prefix = term.split(".x")[0].split(".X")[0]
+        return (version or "").split("+")[0] == prefix or (version or "").startswith(prefix + ".")
+    return compare_versions(version, term) == 0
+
+
+def in_range(version, ranges):
+    """True when the version matches any of the ranges (each range: all its space-separated terms)."""
+    if not version:
+        return True
+    return any(all(_term(version, t) for t in r.split()) for r in ranges)
+
+
+def conflict(a, b):
+    """Why ModJar a and ModJar b can't be loaded together, or None."""
+    for x, y in ((a, b), (b, a)):
+        for i in y.ids:
+            if i in x.breaks and in_range(y.version, x.breaks[i]):
+                return f"{x.file} breaks {y.file}"
+            if i in x.depends and not in_range(y.version, x.depends[i]):
+                return f"{x.file} needs another version of {y.file}"
+    return None
 
 
 class Problem:
@@ -390,7 +487,11 @@ def automatic_fix(pack, problem, status=lambda s: None):
                 content.install_modrinth(pack, jar["projectId"], "mods", status, title=jar.get("name"))
                 return f"Updated {jar.get('name')}."
             except content.InstallError:
-                return None
+                pass
+        if problem.mod:
+            return make_compatible(pack, problem.mod, problem.other, status)
+    if k == "incompatible" and problem.mod and problem.other:
+        return make_compatible(pack, problem.mod, problem.other, status)
     if k == "out_of_memory":
         total = total_memory_mb()
         current = pack.memory or 2048
@@ -414,6 +515,109 @@ def turn_off(pack, mod_id):
         return None
     pack.set_disabled("mods", jar["file"], True)
     return jar.get("name") or jar["file"]
+
+
+def needs_it(pack, mod_id):
+    """The turned-on mods that can't run without mod_id, and the ones that need those, and so on:
+    [(mod id, name)]. Turning mod_id off means turning these off too."""
+    jars = [(m, read_jar(m["path"], classes=False)) for m in pack.content("mods") if not m["disabled"]]
+    out, todo, seen = [], [mod_id.lower()], {mod_id.lower()}
+    while todo:
+        wanted = todo.pop()
+        for m, j in jars:
+            if wanted in j.depends and not (j.ids & seen):
+                i = sorted(j.ids)[0]
+                seen.update(j.ids)
+                todo.append(i)
+                out.append((i, m.get("name") or (j.names[0] if j.names else m["file"])))
+    return out
+
+
+# ---- two mods that don't work together: find versions of them that do ----
+
+def _project_of(pack, entry, jar):
+    if entry.get("source") == "modrinth" and entry.get("projectId"):
+        return entry["projectId"]
+    for i in sorted(jar.ids):
+        slug = KNOWN_SLUGS.get(i, i.replace("_", "-"))
+        try:
+            proj = modrinth.project(slug)
+        except net.NetError:
+            continue
+        if proj and proj.get("project_type") == "mod":
+            return proj["id"]
+    return None
+
+
+def _versions_around(pack, project_id, current_file):
+    """(newer, older) Modrinth versions of a project for the pack, newest first."""
+    vs = [v for v in modrinth.versions(project_id, modrinth.mod_loaders(pack.loader), pack.minecraft)
+          if pack.minecraft in v.get("game_versions", []) and modrinth.primary_file(v)]
+    at = next((i for i, v in enumerate(vs)
+               if net.safe_name(modrinth.primary_file(v)["filename"]) == current_file), None)
+    if at is None:
+        return vs, []
+    return vs[:at], vs[at + 1:]
+
+
+def _try_version(v, other, scratch, status, name):
+    f = modrinth.primary_file(v)
+    status(f"Trying {name} {v.get('version_number')}…")
+    path = os.path.join(scratch, net.safe_name(f["filename"]))
+    net.download(f["url"], path, sha1=f["hashes"].get("sha1"), sha512=f["hashes"].get("sha512"))
+    return conflict(read_jar(path, classes=False), other) is None
+
+
+def make_compatible(pack, mod_a, mod_b, status=lambda s: None, tries=6):
+    """Swaps one of two clashing mods for a version that works with the other: first a newer one of
+    either, then an older one. Returns a sentence about what changed, or None."""
+    ea, eb = jar_of(pack, mod_a), jar_of(pack, mod_b)
+    if not ea or not eb:
+        return None
+    ja, jb = read_jar(ea["path"], classes=False), read_jar(eb["path"], classes=False)
+    pa, pb = _project_of(pack, ea, ja), _project_of(pack, eb, jb)
+    sides = []
+    for entry, jar, pid, other in ((ea, ja, pa, jb), (eb, jb, pb, ja)):
+        if pid:
+            newer, older = _versions_around(pack, pid, entry["file"])
+            sides.append((entry, pid, other, newer, older))
+    plan = [(s, v) for s in sides for v in s[3][:tries]] + [(s, v) for s in sides for v in s[4][:tries]]
+    if not plan:
+        return None
+    scratch = os.path.join(pack.folder, ".mcos-tries")
+    os.makedirs(scratch, exist_ok=True)
+    try:
+        for (entry, pid, other, _, _), v in plan:
+            name = entry.get("name") or entry["file"]
+            try:
+                ok = _try_version(v, other, scratch, status, name)
+            except net.NetError:
+                continue
+            if ok:
+                if entry.get("projectId") != pid:
+                    pack.delete_file("mods", entry["file"])
+                content.install_modrinth(pack, pid, "mods", status, title=name, version=v)
+                return f"Switched {name} to version {v.get('version_number')}, which works with the other mod."
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return None
+
+
+def settle_conflicts(pack, status=lambda s: None, rounds=3):
+    """Before playing: any two turned-on mods whose makers say they clash get versions that don't."""
+    done, tried = [], set()
+    for _ in range(rounds):
+        jars = [read_jar(m["path"], classes=False) for m in pack.content("mods") if not m["disabled"]]
+        pair = next(((a, b) for i, a in enumerate(jars) for b in jars[i + 1:]
+                     if a.ids and b.ids and (a.file, b.file) not in tried and conflict(a, b)), None)
+        if not pair:
+            break
+        a, b = pair
+        tried.add((a.file, b.file))
+        fixed = make_compatible(pack, sorted(a.ids)[0], sorted(b.ids)[0], status)
+        if fixed:
+            done.append(fixed)
+    return done
 
 
 def reset_config(pack, file):
