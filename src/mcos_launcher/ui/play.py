@@ -1,0 +1,264 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Play: hands the pack to a hidden Prism, keeps the player posted, shows Prism's window only if it
+asks something, hides the launcher while the game runs, and explains crashes afterwards."""
+
+import threading
+import time
+
+from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtWidgets import QScrollArea, QStackedWidget, QVBoxLayout, QWidget
+
+from .. import content, crash, net, paths, procs, xscreen
+from ..prism import Launch, Prism
+from .common import button, hbox, label, message
+from .stream import StreamView
+
+
+class NeedsSignIn(Exception):
+    pass
+
+
+class PlayBridge(QObject):
+    status = pyqtSignal(str)
+    question = pyqtSignal(bool)  # show / hide Prism's window
+    game_window = pyqtSignal()
+    finished = pyqtSignal(object)  # {"result", "problems", "fixed", "detail"}
+
+
+class PlayScreen(QWidget):
+    """Shown while a pack starts. done(result) when the game has closed (or didn't start)."""
+    done = pyqtSignal(object)
+    needs_signin = pyqtSignal()
+    hide_launcher = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.pack = None
+        self.cancel_flag = threading.Event()
+        self.screen = xscreen.shared()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(60, 40, 60, 40)
+        lay.setSpacing(16)
+        self.title = label("", "title")
+        lay.addWidget(self.title)
+        self.status = label("Starting…", "subtitle")
+        lay.addWidget(self.status)
+        self.stack = QStackedWidget()
+        self.empty = QWidget()
+        self.stream = StreamView(self.screen)
+        self.stack.addWidget(self.empty)
+        self.stack.addWidget(self.stream)
+        lay.addWidget(self.stack, 1)
+        self.cancel_button = button("Cancel", self.cancel)
+        lay.addWidget(hbox(None, self.cancel_button))
+        self.bridge = PlayBridge()
+        self.bridge.status.connect(self.status.setText)
+        self.bridge.question.connect(self.on_question)
+        self.bridge.game_window.connect(self.hide_launcher.emit)
+        self.bridge.finished.connect(self.on_finished)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape and self.stack.currentWidget() is not self.stream:
+            self.cancel()
+            return
+        super().keyPressEvent(e)
+
+    def play(self, pack, world=None, server=None):
+        self.pack = pack
+        self.cancel_flag.clear()
+        self.title.setText(pack.name)
+        self.status.setText("Starting…")
+        self.stack.setCurrentWidget(self.empty)
+        self.cancel_button.setEnabled(True)
+        self.cancel_button.setFocus()
+        threading.Thread(target=self._run, args=(pack, world, server), daemon=True).start()
+
+    def cancel(self):
+        self.cancel_flag.set()
+        self.status.setText("Stopping…")
+        self.cancel_button.setEnabled(False)
+
+    def on_question(self, show):
+        if show:
+            self.status.setText("Prism Launcher needs an answer. Answer it in the window below.")
+            self.stack.setCurrentWidget(self.stream)
+            self.stream.start()
+            self.stream.setFocus()
+        else:
+            self.stream.stop()
+            self.stack.setCurrentWidget(self.empty)
+            self.status.setText("Getting Minecraft ready…")
+
+    def on_finished(self, result):
+        self.stream.stop()
+        self.done.emit(result)
+
+    # ---- in the background ----
+
+    def _run(self, pack, world, server):
+        b = self.bridge
+        try:
+            result = self._play(pack, world, server)
+        except NeedsSignIn:
+            result = {"result": "signin"}
+        except Exception as e:
+            result = {"result": "error", "detail": message(e)}
+        b.finished.emit(result)
+
+    def _play(self, pack, world, server):
+        b = self.bridge
+        prism = Prism.find()
+        if not prism:
+            raise RuntimeError("Prism Launcher isn't installed, so Minecraft can't be started. "
+                               "Reinstall the MC OS Launcher.")
+        prism.prepare()
+        if not prism.is_set_up():
+            raise NeedsSignIn()
+        iid = prism.instance_id(pack.folder)
+        running = prism.game_pid(iid, pack.folder) or procs.running_in(pack.folder)
+        if running:
+            return {"result": "running", "pid": running}
+        screen = None
+        if xscreen.VirtualScreen.available():
+            try:
+                self.screen.start()
+                screen = self.screen
+            except OSError:
+                screen = None
+        prism.stop_hidden()
+        b.status.emit("Checking the pack…")
+        try:
+            content.ensure_keybinds(pack)
+        except Exception:
+            pass  # offline: the keybind mods come next time
+        spec = pack.spec()
+        spec["account"] = prism.playable_account()["id"]
+        if screen is not None:
+            spec["wrapper"] = paths.libexec("game-env")
+        prism.write_instance(spec)
+        args = ["--launch", iid]
+        if world:
+            args += ["--world", world]
+        if server:
+            args += ["--server", server]
+        b.status.emit("Getting Minecraft ready…")
+        launch = Launch(prism, iid, pack.folder, args, screen)
+
+        def question():
+            b.question.emit(True)
+            while not self.cancel_flag.is_set():
+                time.sleep(0.5)
+                if screen is None or not screen.questions():
+                    break
+                if prism.game_pid(iid, pack.folder):
+                    break
+            b.question.emit(False)
+
+        outcome = launch.wait_for_game(status=b.status.emit, question=question, cancelled=self.cancel_flag.is_set)
+        if outcome == "cancelled":
+            return {"result": "cancelled"}
+        if outcome in ("failed", "stuck"):
+            logs = crash.collect_logs(pack, launch.started, prism)
+            problems = crash.diagnose(pack, logs, did_not_start=True)
+            return self._after_crash(pack, problems, launch.detail, outcome)
+        b.status.emit("Minecraft is starting…")
+        launch.wait_for_window()
+        b.game_window.emit()
+        launch.wait_for_exit()
+        pack.played(time.time() - launch.started)
+        # Prism quits by itself after the game; anything left over would take the next launch
+        time.sleep(3)
+        prism.stop_hidden()
+        logs = crash.collect_logs(pack, launch.started, prism)
+        if not crash.crashed(logs):
+            return {"result": "ok"}
+        problems = crash.diagnose(pack, logs)
+        return self._after_crash(pack, problems, None, "crashed")
+
+    def _after_crash(self, pack, problems, detail, outcome):
+        fixed = []
+        for p in problems:
+            try:
+                done = crash.automatic_fix(pack, p, self.bridge.status.emit)
+            except (net.NetError, content.InstallError, OSError):
+                done = None
+            if done:
+                fixed.append(done)
+        return {"result": outcome, "problems": problems, "fixed": fixed, "detail": detail}
+
+
+class CrashScreen(QWidget):
+    """What went wrong, what was fixed already, and buttons for the rest."""
+    play_again = pyqtSignal()
+    back = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(60, 40, 60, 40)
+        lay.setSpacing(14)
+        self.title = label("", "title")
+        lay.addWidget(self.title)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        self.body = QWidget()
+        self.body_lay = QVBoxLayout(self.body)
+        self.body_lay.setSpacing(12)
+        scroll.setWidget(self.body)
+        lay.addWidget(scroll, 1)
+        self.again = button("Play again", self.play_again.emit, "primary")
+        lay.addWidget(hbox(self.again, button("Back", self.back.emit), None))
+
+    def show_result(self, pack, result):
+        self.pack = pack
+        while self.body_lay.count():
+            w = self.body_lay.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        kind = result.get("result")
+        self.title.setText("Minecraft didn't start" if kind in ("failed", "stuck") else "Minecraft crashed")
+        fixed = result.get("fixed") or []
+        problems = result.get("problems") or []
+        if fixed:
+            self.body_lay.addWidget(label("Fixed already: " + " ".join(fixed) + " Press Play again.", "subtitle"))
+        for p in problems:
+            box = QWidget()
+            box.setStyleSheet("background: #1c1f24; border-radius: 12px;")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(18, 14, 18, 14)
+            t = label(p.title())
+            t.setStyleSheet("font-size: 21px; font-weight: 700; background: transparent;")
+            bl.addWidget(t)
+            e = label(p.explanation(), "dim")
+            e.setStyleSheet("background: transparent;")
+            bl.addWidget(e)
+            actions = []
+            mod = p.mod if p.kind in ("mod_crashed", "wrong_minecraft", "incompatible", "other_version",
+                                      "missing_mod", "java_too_old") else None
+            if mod and crash.jar_of(pack, mod):
+                actions.append(button(f"Turn off {p.mod_name or mod}", lambda _=False, m=mod, b=box: self.turn_off(m, b)))
+            if p.kind == "incompatible" and p.other and crash.jar_of(pack, p.other):
+                actions.append(button(f"Turn off {p.other_name or p.other}",
+                                      lambda _=False, m=p.other, b=box: self.turn_off(m, b)))
+            if p.kind == "broken_config" and p.file:
+                actions.append(button("Reset this settings file", lambda _=False, f=p.file, b=box: self.reset(f, b)))
+            if actions:
+                bl.addWidget(hbox(*actions, None))
+            self.body_lay.addWidget(box)
+        if kind in ("failed", "stuck") and result.get("detail") and not problems:
+            self.body_lay.addWidget(label(result["detail"], "dim"))
+        if kind == "stuck":
+            self.body_lay.addWidget(label("Prism Launcher stopped answering. Check the internet connection and "
+                                          "press Play again.", "subtitle"))
+        self.body_lay.addStretch()
+        self.again.setFocus()
+
+    def turn_off(self, mod, box):
+        name = crash.turn_off(self.pack, mod)
+        box.layout().addWidget(label(f"{name} is turned off. Turn it back on in the pack's Mods." if name
+                                     else "That mod wasn't found.", "dim"))
+
+    def reset(self, file, box):
+        ok = crash.reset_config(self.pack, file)
+        box.layout().addWidget(label("Reset. The mod makes a new one with its default settings." if ok
+                                     else "That file wasn't found.", "dim"))

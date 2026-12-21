@@ -1,0 +1,12 @@
+#!/bin/sh
+# MC OS launcher AppImage: Python + Qt, the launcher, Prism Launcher (official build) and a Java runtime.
+here=$(dirname "$(readlink -f "$0")")
+export MCOS_LAUNCHER_LIB="$here/usr/lib/mcos-launcher"
+export MCOS_LAUNCHER_LIBEXEC="$here/usr/lib/mcos-launcher"
+export MCOS_LAUNCHER_DATA="$here/usr/share/mcos-launcher"
+export PATH="$PATH:$here/jre/bin"
+# the distro's own Prism Launcher if it has one, otherwise the one inside
+if [ -z "${MCOS_PRISM_COMMAND:-}" ] && ! command -v prismlauncher >/dev/null 2>&1; then
+    export MCOS_PRISM_COMMAND="$here/usr/lib/mcos-launcher/prism/bin/prismlauncher"
+fi
+exec "$here/AppRun.python" "$here/usr/bin/mcos-launcher" "$@"

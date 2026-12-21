@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MC OS Launcher
+Comment=Play Minecraft with MC OS packs, Modrinth modpacks or your own
+Categories=Game;
+Keywords=game;Minecraft;modpack;Modrinth;mods;
+Exec=mcos-launcher
+Icon=mcos-launcher
+StartupWMClass=mcos-launcher
+StartupNotify=true
+Terminal=false

@@ -1,0 +1,40 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC OS Launcher: make packs (MC OS packs, Modrinth modpacks, custom), add mods, play.
+# Prism Launcher (unmodified, hidden) starts the game and does the Microsoft sign-in.
+#
+#   mcos-launcher                       opens the launcher fullscreen
+#   mcos-launcher --window              opens it in a normal window (F11 switches)
+#   mcos-launcher --updater check|apply|sync-prism [--once-per-boot]
+#                                       the Minecraft updater (MC OS runs it at login)
+#   mcos-launcher --updates count|update  for MC-OS Update
+
+import os
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+for lib in (os.environ.get("MCOS_LAUNCHER_LIB"), HERE, os.path.join(HERE, "..", "lib", "mcos-launcher"),
+            "/usr/lib/mcos-launcher"):
+    if lib and os.path.isdir(os.path.join(lib, "mcos_launcher")):
+        sys.path.insert(0, lib)
+        break
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] == "--updater":
+        from mcos_launcher import updater
+        return updater.main(args[1:])
+    if args and args[0] == "--updates":
+        from mcos_launcher import updater
+        return updater.updates_main(args[1:])
+    if args and args[0] in ("--version", "-v"):
+        from mcos_launcher import __version__
+        print(__version__)
+        return 0
+    from mcos_launcher.ui import app
+    return app.main(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

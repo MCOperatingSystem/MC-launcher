@@ -1,0 +1,433 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Prism Launcher, unmodified, does the actual starting of Minecraft (and its Microsoft sign-in).
+
+Each launcher pack gets a Prism instance named "mcos-FOLDER" whose minecraft/ folder links to the
+pack's folder, so mods are never copied. Prism never shows up on the real screen: it runs on a
+virtual screen (xscreen) and the launcher shows Prism's windows inside its own window when Prism
+has something to show (sign-in, a question). Without Xvfb it runs with Qt's offscreen platform."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+
+from . import ini, paths, procs
+
+FLATPAK_ID = "org.prismlauncher.PrismLauncher"
+HIDDEN_MARK = "MCOS_HIDDEN_PRISM=1"
+
+LOADER_UIDS = {
+    "fabric": "net.fabricmc.fabric-loader",
+    "quilt": "org.quiltmc.quilt-loader",
+    "forge": "net.minecraftforge",
+    "neoforge": "net.neoforged",
+}
+
+# lines Minecraft logs once its window is up / at the title screen / when it crashed
+WINDOW_OPEN = re.compile(r"Backend library: LWJGL|Sound engine started|OpenAL initialized|"
+                         r"Created: \d+x\d+x\d+ minecraft:textures/atlas/")
+CRASHED = re.compile(r"---- Minecraft Crash Report ----|#@!@# Game crashed!|Game crashed! Crash report saved to|"
+                     r"net\.fabricmc\.loader\.impl\.FormattedException|Incompatible mods found!|"
+                     r"Mixin apply for mod .* failed|Missing or unsupported mandatory dependencies")
+QT_NOISE = re.compile(r"This plugin does not support|QLayout: Attempting to add|Component list save performed|"
+                      r"dlopen\(\) failed|propagateSizeHints|i18n\.prismlauncher\.org|Translations Index")
+
+
+class PrismError(Exception):
+    pass
+
+
+class Prism:
+    def __init__(self, command, data_dir, flatpak=False):
+        self.command = list(command)
+        self.data_dir = data_dir
+        self.flatpak = flatpak
+
+    @classmethod
+    def find(cls):
+        """The Prism Launcher to use, or None if there's none."""
+        override = os.environ.get("MCOS_PRISM_COMMAND")
+        candidates = [override] if override else []
+        candidates += [shutil.which("prismlauncher"), "/usr/lib/mcos-launcher/prism/bin/prismlauncher"]
+        for c in candidates:
+            if c and os.path.isfile(c) and os.access(c, os.X_OK):
+                return cls([c], os.path.join(paths.data_home(), "PrismLauncher"))
+        home = os.path.expanduser("~")
+        if (os.path.isdir(f"/var/lib/flatpak/app/{FLATPAK_ID}")
+                or os.path.isdir(os.path.join(paths.data_home(), "flatpak/app", FLATPAK_ID))):
+            return cls(["flatpak", "run", FLATPAK_ID],
+                       os.path.join(home, ".var/app", FLATPAK_ID, "data/PrismLauncher"), True)
+        return None
+
+    # ---- settings and accounts ----
+
+    @property
+    def cfg(self):
+        return os.path.join(self.data_dir, "prismlauncher.cfg")
+
+    def instances_dir(self):
+        value = ini.get(ini.read_lines(self.cfg), "General", "InstanceDir")
+        if value and os.path.isabs(value):
+            return value
+        return os.path.join(self.data_dir, value or "instances")
+
+    def log_file(self):
+        newer = os.path.join(self.data_dir, "logs", "PrismLauncher-0.log")
+        return newer if os.path.exists(newer) else os.path.join(self.data_dir, "PrismLauncher-0.log")
+
+    def accounts(self):
+        """The Microsoft accounts Prism has: [{id, name, active, owns, token, expires}]."""
+        try:
+            with open(os.path.join(self.data_dir, "accounts.json"), encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return []
+        out = []
+        for a in data.get("accounts", []) if isinstance(data, dict) else []:
+            if not isinstance(a, dict) or str(a.get("type", "")).upper() != "MSA":
+                continue
+            profile = a.get("profile") if isinstance(a.get("profile"), dict) else {}
+            if not profile.get("id"):
+                continue
+            ent = a.get("entitlement") if isinstance(a.get("entitlement"), dict) else {}
+            ygg = a.get("ygg") if isinstance(a.get("ygg"), dict) else {}
+            out.append({
+                "id": profile["id"],
+                "name": profile.get("name") or "",
+                "active": bool(a.get("active")),
+                "owns": ent.get("ownsMinecraft", True) is not False,
+                "token": ygg.get("token"),
+                "expires": ygg.get("exp"),
+                "skin": (profile.get("skin") or {}) if isinstance(profile.get("skin"), dict) else {},
+                "capes": profile.get("capes") or [],
+            })
+        return out
+
+    def playable_account(self):
+        """The account to play with: the active one if it owns Minecraft, else the first that does."""
+        owning = [a for a in self.accounts() if a["owns"]]
+        for a in owning:
+            if a["active"]:
+                return a
+        return owning[0] if owning else None
+
+    def is_set_up(self):
+        return os.path.isfile(self.cfg) and self.playable_account() is not None
+
+    def prepare(self):
+        """Settings that keep Prism out of sight and never waiting on a question nobody sees."""
+        os.makedirs(self.data_dir, exist_ok=True)
+        lines = ini.read_lines(self.cfg)
+        values = {
+            "ShowConsole": "false",
+            "ShowConsoleOnError": "false",
+            "AutoCloseConsole": "true",
+            "CloseAfterLaunch": "false",
+            "QuitAfterGameStop": "true",
+            # Java: Prism downloads and picks the right one itself (without these it asks, again
+            # whenever the computer's name changes)
+            "AutomaticJavaDownload": "true",
+            "AutomaticJavaSwitch": "true",
+            "UserAskedAboutAutomaticJavaDownload": "true",
+            "IgnoreJavaWizard": "true",
+        }
+        for key, default in (("Language", "en_US"), ("ApplicationTheme", "system"), ("IconTheme", "flat")):
+            if not ini.get(lines, "General", key):
+                values[key] = default
+        if ini.get(lines, "General", "PastebinURL"):
+            values["PastebinURL"] = None
+        ini.write(self.cfg, ini.set_values(lines, "General", values))
+
+    # ---- instances ----
+
+    @staticmethod
+    def instance_id(game_dir):
+        return "mcos-" + re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(os.path.normpath(game_dir)))
+
+    def write_instance(self, spec, instance_id=None, instances_dir=None):
+        """Writes (or refreshes) Prism's copy of a pack. Returns the Prism instance id."""
+        iid = instance_id or self.instance_id(spec["game_dir"])
+        folder = os.path.join(instances_dir or self.instances_dir(), iid)
+        loader = spec.get("loader")
+        uid = LOADER_UIDS.get(loader) if loader else None
+        if loader and not uid:
+            raise PrismError(f"Prism Launcher can't run {loader} packs")
+        if loader and not spec.get("loader_version"):
+            raise PrismError(f"The pack doesn't say which {loader} version it uses")
+        os.makedirs(folder, exist_ok=True)
+        components = [{"uid": "net.minecraft", "version": spec["minecraft"], "important": True}]
+        if uid in ("net.fabricmc.fabric-loader", "org.quiltmc.quilt-loader"):
+            components.append({"uid": "net.fabricmc.intermediary", "version": spec["minecraft"],
+                               "dependencyOnly": True})
+        if uid:
+            version = spec["loader_version"]
+            if version.startswith(spec["minecraft"] + "-"):
+                version = version[len(spec["minecraft"]) + 1:]
+            components.append({"uid": uid, "version": version})
+        with open(os.path.join(folder, "mmc-pack.json"), "w", encoding="utf-8") as f:
+            json.dump({"components": components, "formatVersion": 1}, f, indent=4)
+        cfg = os.path.join(folder, "instance.cfg")
+        values = {
+            "InstanceType": "OneSix",
+            "name": spec["name"],
+            "ManagedPack": "false",
+        }
+        memory = spec.get("memory")
+        values["OverrideMemory"] = "true" if memory else None
+        values["MaxMemAlloc"] = str(memory) if memory else None
+        values["MinMemAlloc"] = str(min(512, memory)) if memory else None
+        if spec.get("account"):
+            values["UseAccountForInstance"] = "true"
+            values["InstanceAccountId"] = spec["account"]
+        java = spec.get("java")
+        values["OverrideJava"] = "true" if java else "false"
+        values["OverrideJavaLocation"] = "true" if java else "false"
+        values["JavaPath"] = java or None
+        values["IgnoreJavaCompatibility"] = "true" if java else None
+        if loader == "fabric":
+            # Fabric's own error window would open on the virtual screen; the launcher explains instead
+            values["OverrideJavaArgs"] = "true"
+            values["JvmArgs"] = "-Dfabric.noGui=true"
+        if spec.get("wrapper"):
+            # the game goes to the real screen even though Prism runs on the virtual one; the
+            # player's own (MC OS keybind sync) commands from Prism's settings keep running
+            glob = ini.read_lines(self.cfg)
+            values["OverrideCommands"] = "true"
+            values["WrapperCommand"] = spec["wrapper"]
+            values["PreLaunchCommand"] = ini.get(glob, "General", "PreLaunchCommand") or None
+            values["PostExitCommand"] = ini.get(glob, "General", "PostExitCommand") or None
+        else:
+            values["OverrideCommands"] = None
+            values["WrapperCommand"] = None
+        ini.update(cfg, "General", values)
+        link = os.path.join(folder, "minecraft")
+        target = os.path.abspath(spec["game_dir"])
+        if os.path.islink(link):
+            if os.readlink(link) != target:
+                os.unlink(link)
+                os.symlink(target, link)
+        elif os.path.exists(link):
+            raise PrismError(f"{link} is a real folder, not MC OS's link to the pack; leaving it alone")
+        else:
+            os.symlink(target, link)
+        if self.flatpak:
+            subprocess.run(["flatpak", "override", "--user", f"--filesystem={target}", FLATPAK_ID],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return iid
+
+    def remove_instance(self, game_dir):
+        folder = os.path.join(self.instances_dir(), self.instance_id(game_dir))
+        if os.path.isdir(folder):
+            link = os.path.join(folder, "minecraft")
+            if os.path.islink(link):
+                os.unlink(link)  # never follow it: that's the player's pack
+            shutil.rmtree(folder, ignore_errors=True)
+
+    # ---- running Prism out of sight ----
+
+    def environment(self, screen=None, url_file=None):
+        env = dict(os.environ)
+        env["MCOS_HIDDEN_PRISM"] = "1"
+        # the game itself goes back to the real screen (libexec/game-env)
+        for name in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM", "PATH"):
+            env["MCOS_REAL_" + name] = os.environ.get(name, "")
+        if screen is not None and screen.running():
+            env["DISPLAY"] = screen.name
+            env.pop("WAYLAND_DISPLAY", None)
+            env["QT_QPA_PLATFORM"] = "xcb"
+        else:
+            env["QT_QPA_PLATFORM"] = "offscreen"
+        env.pop("QT_SCALE_FACTOR", None)
+        if url_file:
+            # links Prism opens (Microsoft sign-in) come to the launcher's window
+            shim = os.path.join(paths.runtime(), "shim")
+            os.makedirs(shim, exist_ok=True)
+            link = os.path.join(shim, "xdg-open")
+            if not os.path.islink(link) or os.readlink(link) != paths.libexec("open-url"):
+                try:
+                    os.unlink(link)
+                except OSError:
+                    pass
+                os.symlink(paths.libexec("open-url"), link)
+            env["PATH"] = shim + os.pathsep + env.get("PATH", "")
+            env["MCOS_LAUNCHER_URL_FILE"] = url_file
+        return env
+
+    def start_hidden(self, args, screen=None, url_file=None):
+        os.makedirs(self.data_dir, exist_ok=True)
+        log = open(os.path.join(self.data_dir, "mcos-play.log"), "ab")
+        try:
+            return subprocess.Popen(self.command + list(args), env=self.environment(screen, url_file),
+                                    stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                    start_new_session=True)
+        finally:
+            log.close()
+
+    def stop_hidden(self, keep_games=True):
+        """Stops Prisms this launcher started out of sight (Prism runs once per data folder: a
+        leftover one would be handed the next launch)."""
+        for pid in procs.all_pids():
+            args = " ".join(procs.cmdline(pid)).lower()
+            if "prismlauncher" not in args or "--dir" in args:
+                continue  # --dir: the Minecraft updater's test runs, which stop themselves
+            if HIDDEN_MARK not in procs.environ(pid):
+                continue
+            if keep_games and any(procs.is_game(k) for k in procs.descendants(pid)):
+                continue
+            procs.stop_tree(pid)
+
+    def game_pid(self, iid, game_dir):
+        try:
+            real = os.path.realpath(game_dir)
+        except OSError:
+            real = None
+        marker = f"/instances/{iid}/"
+        for pid in procs.all_pids():
+            args = " ".join(procs.cmdline(pid))
+            if "org.prismlauncher.EntryPoint" not in args or procs.zombie(pid):
+                continue
+            if marker in args or (real and procs.cwd(pid) == real):
+                return pid
+        return None
+
+    def log_tail(self, lines=15):
+        try:
+            with open(self.log_file(), encoding="utf-8", errors="replace") as f:
+                all_lines = f.read().splitlines()
+        except OSError:
+            return ""
+        useful = [l.strip() for l in all_lines if not QT_NOISE.search(l)
+                  and any(w in l for w in ("Critical", "Warning", "rror", "ailed"))]
+        return "\n".join((useful or all_lines)[-lines:])
+
+
+class Launch:
+    """A game being started by a hidden Prism."""
+
+    STALL = 60  # seconds without download or log progress: Prism waits on a question
+
+    def __init__(self, prism, iid, game_dir, args, screen):
+        self.prism = prism
+        self.iid = iid
+        self.game_dir = game_dir
+        self.args = args
+        self.screen = screen
+        self.started = time.time()
+        self.process = prism.start_hidden(args, screen)
+        self.detail = ""
+        self.retried = False
+
+    def _game_running(self):
+        latest = os.path.join(self.game_dir, "logs", "latest.log")
+        try:
+            if os.path.getmtime(latest) >= self.started:
+                return True
+        except OSError:
+            pass
+        if any(procs.is_game(k) for k in procs.descendants(self.process.pid)):
+            return True
+        return self.prism.game_pid(self.iid, self.game_dir) is not None
+
+    def _activity(self):
+        stamp = 0
+        try:
+            stamp += os.path.getsize(self.prism.log_file())
+        except OSError:
+            pass
+        for name in ("libraries", "assets", "meta", "java", "cache"):
+            root = os.path.join(self.prism.data_dir, name)
+            for dirpath, dirnames, _ in os.walk(root):
+                try:
+                    stamp += int(os.path.getmtime(dirpath))
+                except OSError:
+                    pass
+                if dirpath.count(os.sep) - root.count(os.sep) >= 5:
+                    dirnames[:] = []
+        return stamp
+
+    def wait_for_game(self, status=lambda text: None, question=lambda: None, cancelled=lambda: False):
+        """Blocks until the game runs ("started"), Prism stops ("failed"), the player cancels
+        ("cancelled"). question() is called when Prism shows a window that needs an answer
+        (or seems stuck on one) and returns when it's answered."""
+        last_activity = time.time()
+        last_stamp = self._activity()
+        last_check = 0
+        while True:
+            time.sleep(1)
+            if cancelled():
+                self.stop()
+                return "cancelled"
+            if self._game_running():
+                return "started"
+            if self.process.poll() is not None and self.process.returncode != 0:
+                # another Prism (one runs per data folder) was handed the launch and dropped it
+                if not self.retried and time.time() - self.started < 30:
+                    self.retried = True
+                    self.prism.stop_hidden()
+                    self.process = self.prism.start_hidden(self.args, self.screen)
+                    last_activity = time.time()
+                    continue
+                self.detail = self.prism.log_tail()
+                return "failed"
+            if self.screen is not None and self.screen.questions():
+                question()
+                last_activity = time.time()
+                continue
+            now = time.time()
+            if now - last_check < 5:
+                continue
+            last_check = now
+            stamp = self._activity()
+            if stamp != last_stamp:
+                last_stamp = stamp
+                last_activity = now
+                status("Getting Minecraft ready…")
+            elif now - last_activity > self.STALL:
+                if self.screen is not None and self.screen.windows():
+                    question()
+                    last_activity = time.time()
+                    continue
+                self.detail = self.prism.log_tail()
+                self.stop()
+                return "stuck"
+
+    def wait_for_window(self, timeout=180):
+        latest = os.path.join(self.game_dir, "logs", "latest.log")
+        until = time.time() + timeout
+        while time.time() < until:
+            try:
+                with open(latest, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+                if WINDOW_OPEN.search(text) or CRASHED.search(text):
+                    return
+            except OSError:
+                pass
+            if self.process.poll() is not None and not self._game_alive():
+                return
+            time.sleep(0.5)
+
+    def _game_alive(self):
+        return (procs.running_in(self.game_dir) is not None
+                or self.prism.game_pid(self.iid, self.game_dir) is not None)
+
+    def wait_for_exit(self):
+        seen = False
+        gone = 0
+        while True:
+            time.sleep(2)
+            running = self._game_alive()
+            seen |= running
+            if running:
+                gone = 0
+                continue
+            if (seen and (gone := gone + 1) >= 2) or (not seen and self.process.poll() is not None):
+                return
+
+    def stop(self):
+        procs.stop_tree(self.process.pid)
+        pid = self.prism.game_pid(self.iid, self.game_dir)
+        if pid:
+            procs.stop_tree(pid)
+        self.prism.stop_hidden(keep_games=False)

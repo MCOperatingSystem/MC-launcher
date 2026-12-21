@@ -1,8 +1,8 @@
 {
   "deps": {
-    "pacman": ["jdk21-openjdk", "curl"],
-    "rpm": ["curl", "tar", "gzip"],
-    "deb": ["openjdk-21-jdk-headless", "curl"]
+    "pacman": ["curl"],
+    "rpm": ["curl", "rpm-build", "findutils"],
+    "deb": ["curl", "dpkg-dev"]
   },
-  "build": "packaging/linux/mcos/mcos-build.sh"
+  "build": "packaging/mcos-build.sh"
 }

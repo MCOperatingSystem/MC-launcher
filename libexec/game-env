@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# MC OS Launcher: Prism Launcher's wrapper command for the game. Prism runs on the launcher's
+# virtual screen; this puts the game back on the player's real screen (the launcher saved it in
+# MCOS_REAL_*), then starts it.
+restore() { # NAME
+    eval "set=\${MCOS_REAL_$1+x} value=\${MCOS_REAL_$1}"
+    [ -n "$set" ] || return 0
+    if [ -n "$value" ]; then export "$1=$value"; else unset "$1"; fi
+    unset "MCOS_REAL_$1"
+}
+restore DISPLAY
+restore WAYLAND_DISPLAY
+restore QT_QPA_PLATFORM
+restore PATH
+unset MCOS_HIDDEN_PRISM MCOS_LAUNCHER_URL_FILE
+exec "$@"
