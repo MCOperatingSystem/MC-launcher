@@ -6,6 +6,12 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 version=$1 prism=$(readlink -f "$2") out=$(readlink -f "$3")
+arch=$(uname -m)
+case $arch in
+    x86_64) java_arch=x64 ;;
+    aarch64) java_arch=aarch64 ;;
+    *) echo "no AppImage for $arch" >&2; exit 1 ;;
+esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 auth=()
@@ -16,7 +22,7 @@ asset() { # REPO RELEASE_PATH REGEX
         | grep -oE '"browser_download_url": *"[^"]*"' | grep -oE 'https://[^"]+' | grep -E "$3" | head -1
 }
 
-py_url=$(asset niess/python-appimage tags/python3.12 'python3\.12\.[0-9]+-cp312-cp312-manylinux(2014|_2_28)_x86_64\.AppImage$')
+py_url=$(asset niess/python-appimage tags/python3.12 "python3\.12\.[0-9]+-cp312-cp312-manylinux(2014|_2_28)_$arch\.AppImage\$")
 curl -fsSL -o "$work/python.AppImage" "$py_url"
 chmod +x "$work/python.AppImage"
 (cd "$work" && ./python.AppImage --appimage-extract >/dev/null)
@@ -34,7 +40,7 @@ cp "$app/usr/share/applications/mcos-launcher.desktop" "$app/mcos-launcher.deskt
 cp "$app/usr/share/pixmaps/mcos-launcher.png" "$app/mcos-launcher.png"
 ln -s mcos-launcher.png "$app/.DirIcon"
 
-jre_url=$(asset adoptium/temurin21-binaries latest 'OpenJDK21U-jre_x64_linux_hotspot_[^/]*\.tar\.gz$')
+jre_url=$(asset adoptium/temurin21-binaries latest "OpenJDK21U-jre_${java_arch}_linux_hotspot_[^/]*\.tar\.gz\$")
 curl -fsSL -o "$work/jre.tar.gz" "$jre_url"
 echo "$(curl -fsSL "$jre_url.sha256.txt" | cut -d' ' -f1)  $work/jre.tar.gz" | sha256sum -c -
 mkdir -p "$app/jre"
@@ -47,7 +53,7 @@ QT_QPA_PLATFORM=offscreen "$app/AppRun" --version | grep -qF "$version"
 chmod -R a+rX "$app"
 
 curl -fsSL -o "$work/appimagetool" \
-    https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+    https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$arch.AppImage
 chmod +x "$work/appimagetool"
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$work/appimagetool" --no-appstream "$app" \
-    "$out/MCOS-Launcher-$version-x86_64.AppImage" >/dev/null
+ARCH=$arch APPIMAGE_EXTRACT_AND_RUN=1 "$work/appimagetool" --no-appstream "$app" \
+    "$out/MCOS-Launcher-$version-$arch.AppImage" >/dev/null

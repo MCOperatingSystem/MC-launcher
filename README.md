@@ -17,9 +17,12 @@ Every merge to `main` publishes a [release](https://github.com/MCOperatingSystem
 | File | For |
 | --- | --- |
 | `mcos-launcher-*.x86_64.rpm` | Fedora, MC OS |
+| `mcos-launcher-*.aarch64.rpm` | Fedora, MC OS on an ARM computer |
 | `mcos-launcher_*_amd64.deb` | Debian, Ubuntu, Mint |
+| `mcos-launcher_*_arm64.deb` | Debian, Ubuntu on an ARM computer |
 | `mcos-launcher-*.pkg.tar.zst` | Arch (needs `prismlauncher`) |
 | `MCOS-Launcher-*-x86_64.AppImage` | any distro |
+| `MCOS-Launcher-*-aarch64.AppImage` | any distro on an ARM computer |
 
 ## Run from the code
 

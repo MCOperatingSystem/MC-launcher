@@ -1,6 +1,6 @@
 Package: mcos-launcher
 Version: @VERSION@
-Architecture: amd64
+Architecture: @ARCH@
 Section: games
 Priority: optional
 Depends: python3 (>= 3.10), python3-pyqt6, qt6-image-formats-plugins, python3-pyqt6.qtwebengine, python3-xlib, xvfb, default-jre (>= 2:1.17) | java17-runtime | java21-runtime

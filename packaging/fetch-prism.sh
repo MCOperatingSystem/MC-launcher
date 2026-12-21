@@ -1,17 +1,23 @@
 #!/bin/sh
-# Puts Prism Launcher's official x86_64 build (from its release AppImage, checked against prism.env) in DIR.
+# Puts Prism Launcher's official build for this computer's processor (x86_64 or aarch64) (from its release AppImage, checked against prism.env) in DIR.
 # Prism's own files aren't changed; only its self-updater is left out, since the package manager updates it.
 # Usage: fetch-prism.sh DIR
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/prism.env"
 dest=$1
+arch=$(uname -m)
+case $arch in
+    x86_64) sha256=$PRISM_APPIMAGE_SHA256_x86_64 ;;
+    aarch64) sha256=$PRISM_APPIMAGE_SHA256_aarch64 ;;
+    *) echo "Prism Launcher has no build for $arch" >&2; exit 1 ;;
+esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 curl -fsSL -o "$work/prism.AppImage" \
-    "https://github.com/PrismLauncher/PrismLauncher/releases/download/$PRISM_VERSION/PrismLauncher-Linux-x86_64.AppImage"
-echo "$PRISM_APPIMAGE_SHA256  $work/prism.AppImage" | sha256sum -c -
+    "https://github.com/PrismLauncher/PrismLauncher/releases/download/$PRISM_VERSION/PrismLauncher-Linux-$arch.AppImage"
+echo "$sha256  $work/prism.AppImage" | sha256sum -c -
 chmod +x "$work/prism.AppImage"
 (cd "$work" && ./prism.AppImage --appimage-extract >/dev/null)
 
