@@ -264,8 +264,7 @@ class Window(QWidget):
 
     def ask_delete(self, pack):
         self.open_pack(pack)
-        self.pack.tab_buttons[3].click()
-        self.pack.settings.ask()
+        self.pack.press_delete()
 
     def show_problem(self, text):
         self.problem.setText(text)
