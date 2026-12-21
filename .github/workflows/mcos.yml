@@ -44,9 +44,9 @@ jobs:
           python - <<'PY'
           import sys
           sys.path.insert(0, "src")
+          from mcos_launcher.ui import app as launcher
           from PyQt6.QtWidgets import QApplication
           app = QApplication(sys.argv)
-          from mcos_launcher.ui import app as launcher
           w = launcher.Window(fullscreen=False)
           for name in ("home", "new", "mcos", "modrinth", "custom", "settings"):
               screen = getattr(w, name, None)
@@ -127,11 +127,11 @@ jobs:
           mcos-launcher --version
           QT_QPA_PLATFORM=offscreen QTWEBENGINE_DISABLE_SANDBOX=1 python3 -c '
           import sys; sys.path.insert(0, "/usr/lib/mcos-launcher")
-          from PyQt6.QtWidgets import QApplication
-          a = QApplication(sys.argv)
           from PyQt6.QtWebEngineWidgets import QWebEngineView
           import Xlib.display
-          from mcos_launcher.ui import app
+          from mcos_launcher.ui import app, signin
+          assert signin.QWebEngineView is not None
+          a = app.QApplication(sys.argv)
           from mcos_launcher.prism import Prism
           print("prism:", Prism.find().command)'
           command -v Xvfb
