@@ -239,6 +239,9 @@ class Window(QWidget):
         self.new.chosen.connect(self.choose_new)
         self.mcos.install.connect(self.install_mcos)
         self.modrinth.install.connect(self.install_modrinth)
+        self.modrinth.import_file.connect(
+            lambda path: self._install(f"Importing {os.path.basename(path)}",
+                                       lambda status: content.install_mrpack_file(path, status)))
         self.custom.create.connect(self.install_custom)
         self.pack.play.connect(self.play)
         self.pack.add_content.connect(self.open_add)

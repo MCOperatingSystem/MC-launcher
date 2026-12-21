@@ -25,7 +25,7 @@ def search(query, kind="mods", minecraft=None, loader=None, offset=0, limit=30, 
     facets = [[f"project_type:{KIND_TO_TYPE[kind]}"]]
     if minecraft:
         facets.append([f"versions:{minecraft}"])
-    if kind == "mods" and loader:
+    if kind in ("mods", "modpack") and loader:
         facets.append([f"categories:{l}" for l in mod_loaders(loader)])
     if kind == "shaderpack":
         facets.append(["categories:iris"])  # MC OS plays shaders with Iris

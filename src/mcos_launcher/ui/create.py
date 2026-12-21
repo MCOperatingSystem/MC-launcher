@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Making a pack: MC OS packs, Modrinth modpacks, or a custom pack (version + mod loader)."""
 
+import os
 import re
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QProgressBar, QScrollArea,
+from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QProgressBar, QScrollArea,
                              QVBoxLayout, QWidget)
 
 from .. import content, instances, modrinth, versions
@@ -169,6 +170,7 @@ class McosPacksScreen(Screen):
 
 class ModrinthPacksScreen(Screen):
     install = pyqtSignal(object, object)  # project hit, minecraft or None
+    import_file = pyqtSignal(str)  # a .mrpack on the computer
 
     def __init__(self):
         super().__init__("Modrinth modpacks")
@@ -176,7 +178,7 @@ class ModrinthPacksScreen(Screen):
         self.version = QComboBox()
         self.version.addItem("Any Minecraft version", None)
         self.version.currentIndexChanged.connect(lambda _: self.refresh())
-        self.outer.addWidget(hbox(self.search, self.version))
+        self.outer.addWidget(hbox(self.search, self.version, button("Import a file…", self._pick_file), None))
         self.search.setMinimumWidth(500)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -187,6 +189,12 @@ class ModrinthPacksScreen(Screen):
         self.outer.addWidget(scroll, 1)
         self.job = None
         self.loaded_versions = False
+
+    def _pick_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a modpack", os.path.expanduser("~"),
+                                              "Modrinth modpacks (*.mrpack *.zip)")
+        if path:
+            self.import_file.emit(path)
 
     def showEvent(self, e):
         super().showEvent(e)
