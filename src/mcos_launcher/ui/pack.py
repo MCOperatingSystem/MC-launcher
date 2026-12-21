@@ -283,12 +283,30 @@ class PackSettings(QWidget):
             self.delete.setText("Press again to delete it")
             self.note.setText("Its worlds go too. (They're kept in the trash folder for a week.)")
             return
+        from .. import procs
         from ..prism import Prism
+        pack = self.screen.pack
+        if procs.running_in(pack.folder):
+            self.note.setText("Minecraft is running this pack. Close the game first, then delete it.")
+            self.delete.setText("Delete this pack")
+            return
+        try:
+            instances.delete(pack)
+        except OSError as e:
+            self.note.setText(f"The pack couldn't be deleted ({e.strerror or e}). Close anything that "
+                              "has its files open and try again.")
+            self.delete.setText("Delete this pack")
+            return
         prism = Prism.find()
         if prism:
-            prism.remove_instance(self.screen.pack.folder)
-        instances.delete(self.screen.pack)
+            prism.remove_instance(pack.folder)
         self.screen.deleted.emit()
+
+    def ask(self):
+        """Delete button pressed once already: the next press deletes."""
+        self.delete.setText("Delete this pack")
+        self.delete_pack()
+        self.delete.setFocus()
 
 
 class AddContentScreen(QWidget):

@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Things every pack shares: one screenshots folder, one Flashback folder, the same keybinds."""
+
+import os
+import re
+import shutil
+import subprocess
+
+from . import paths
+
+KEYBIND_FILES = ("keybindprofiles.json", "multikeybinds.json")  # Keybind Profiles, Multi Keybinds
+
+
+def pictures_dir():
+    try:
+        out = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    home = os.path.expanduser("~")
+    return out if out and os.path.normpath(out) != home else os.path.join(home, "Pictures")
+
+
+def screenshots_dir():
+    """Every pack's screenshots, in the player's Pictures folder."""
+    return os.path.join(pictures_dir(), "Minecraft")
+
+
+def flashback_dir():
+    """Every pack's Flashback replays."""
+    return os.path.join(paths.root(), "shared", "flashback")
+
+
+def keybinds_dir():
+    return os.path.join(paths.root(), "shared", "keybinds")
+
+
+def _merge_into(src, dest):
+    """Moves everything in src into dest (a name already there gets a number)."""
+    for name in os.listdir(src):
+        s = os.path.join(src, name)
+        d = os.path.join(dest, name)
+        if os.path.isdir(s) and os.path.isdir(d) and not os.path.islink(d):
+            _merge_into(s, d)
+            shutil.rmtree(s, ignore_errors=True)
+            continue
+        base, ext = os.path.splitext(name)
+        n = 2
+        while os.path.lexists(d):
+            d = os.path.join(dest, f"{base} ({n}){ext}")
+            n += 1
+        shutil.move(s, d)
+
+
+def link_folder(pack_folder, name, target):
+    """Makes pack_folder/name the shared folder `target`; what was in the pack's own folder moves there."""
+    os.makedirs(target, exist_ok=True)
+    path = os.path.join(pack_folder, name)
+    if os.path.islink(path):
+        if os.path.realpath(path) == os.path.realpath(target):
+            return
+        os.unlink(path)
+    elif os.path.isdir(path):
+        _merge_into(path, target)
+        shutil.rmtree(path, ignore_errors=True)
+    elif os.path.exists(path):
+        return  # a file with that name: leave it alone
+    os.symlink(target, path)
+
+
+def link_folders(pack):
+    link_folder(pack.folder, "screenshots", screenshots_dir())
+    link_folder(pack.folder, "flashback", flashback_dir())
+
+
+# ---- keybinds ----
+
+KEY_LINE = re.compile(r"^key_[^:]+:")
+
+
+def _read_lines(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().splitlines()
+    except OSError:
+        return None
+
+
+def _write_lines(path, lines):
+    tmp = path + ".mcos-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, path)
+
+
+def keybinds_in(pack):
+    """Before a pack plays: the keybinds last saved from any pack."""
+    store = keybinds_dir()
+    keys = _read_lines(os.path.join(store, "options-keys.txt"))
+    if keys:
+        options = os.path.join(pack.folder, "options.txt")
+        lines = _read_lines(options)
+        if lines is None:
+            lines = []
+        shared = {k.split(":", 1)[0]: k for k in keys if KEY_LINE.match(k)}
+        out, done = [], set()
+        for line in lines:
+            k = line.split(":", 1)[0]
+            if KEY_LINE.match(line) and k in shared:
+                out.append(shared[k])
+                done.add(k)
+            else:
+                out.append(line)
+        out += [v for k, v in shared.items() if k not in done]
+        if out != lines:
+            _write_lines(options, out)
+    config = os.path.join(pack.folder, "config")
+    for name in KEYBIND_FILES:
+        src = os.path.join(store, name)
+        if os.path.isfile(src):
+            os.makedirs(config, exist_ok=True)
+            shutil.copyfile(src, os.path.join(config, name))
+
+
+def keybinds_out(pack):
+    """After a pack played: its keybinds become everyone's."""
+    store = keybinds_dir()
+    os.makedirs(store, exist_ok=True)
+    lines = _read_lines(os.path.join(pack.folder, "options.txt"))
+    if lines:
+        keys = [line for line in lines if KEY_LINE.match(line)]
+        if keys:
+            old = _read_lines(os.path.join(store, "options-keys.txt")) or []
+            merged = {k.split(":", 1)[0]: k for k in old if KEY_LINE.match(k)}
+            merged.update({k.split(":", 1)[0]: k for k in keys})  # keys other versions have stay too
+            _write_lines(os.path.join(store, "options-keys.txt"), list(merged.values()))
+    for name in KEYBIND_FILES:
+        src = os.path.join(pack.folder, "config", name)
+        if os.path.isfile(src):
+            shutil.copyfile(src, os.path.join(store, name))

@@ -8,7 +8,7 @@ import time
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
-from .. import content, crash, net, paths, procs, xscreen
+from .. import content, crash, net, paths, procs, shared, xscreen
 from ..prism import Launch, Prism
 from .common import button, hbox, label, message
 from .stream import StreamView
@@ -131,6 +131,11 @@ class PlayScreen(QWidget):
             content.ensure_keybinds(pack)
         except Exception:
             pass  # offline: the keybind mods come next time
+        try:
+            shared.link_folders(pack)
+            shared.keybinds_in(pack)
+        except OSError:
+            pass  # never a reason not to play
         spec = pack.spec()
         spec["account"] = prism.playable_account()["id"]
         if screen is not None:
@@ -166,6 +171,10 @@ class PlayScreen(QWidget):
         b.game_window.emit()
         launch.wait_for_exit()
         pack.played(time.time() - launch.started)
+        try:
+            shared.keybinds_out(pack)
+        except OSError:
+            pass
         # Prism quits by itself after the game; anything left over would take the next launch
         time.sleep(3)
         prism.stop_hidden()

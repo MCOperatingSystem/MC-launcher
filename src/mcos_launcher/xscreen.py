@@ -148,6 +148,12 @@ class VirtualScreen:
         xtest.fake_input(d, X.KeyPress if down else X.KeyRelease, code)
         d.sync()
 
+    def press(self, name):
+        """Presses and lets go of one key, by its X name ("space", "Return")."""
+        keysym = XK.string_to_keysym(name)
+        self.key(keysym, True)
+        self.key(keysym, False)
+
     def type_text(self, text):
         d = self._display()
         shift = d.keysym_to_keycode(XK.string_to_keysym("Shift_L"))
