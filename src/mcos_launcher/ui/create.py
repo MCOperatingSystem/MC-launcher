@@ -8,7 +8,8 @@ from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QL
                              QVBoxLayout, QWidget)
 
 from .. import content, instances, modrinth, versions
-from .common import Row, Tile, button, default_pack_picture, hbox, images, label, message, nice_count, run_job, search_box
+from .common import (Row, Tile, button, default_pack_picture, hbox, images, label, letter_picture, message, nice_count,
+                     run_job, search_box)
 
 
 class Screen(QWidget):
@@ -223,7 +224,7 @@ class ModrinthPacksScreen(Screen):
             get = button("Get", None, "primary")
             get.clicked.connect(lambda _=False, hit=h: self.install.emit(hit, self.version.currentData()))
             row = Row(h["title"], f"{h['description']}\nby {h['author']} · {nice_count(h['downloads'])} downloads",
-                      default_pack_picture(), [get], 64)
+                      letter_picture(h.get("title")), [get], 64)
             images().get(h["icon"], row.set_picture)
             self.list.addWidget(row)
         self.list.addStretch()

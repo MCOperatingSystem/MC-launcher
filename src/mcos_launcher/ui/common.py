@@ -206,6 +206,23 @@ def default_pack_picture():
     return QPixmap(paths.data("default-pack.png"))
 
 
+def letter_picture(name, size=96):
+    """Stands in for a mod or pack with no picture of its own (or while its picture loads)."""
+    out = QPixmap(size, size)
+    hue = int(hashlib.sha1((name or "?").encode()).hexdigest()[:4], 16) % 360
+    out.fill(QColor.fromHsl(hue, 90, 70))
+    p = QPainter(out)
+    f = p.font()
+    f.setPixelSize(size // 2)
+    f.setBold(True)
+    p.setFont(f)
+    p.setPen(QColor("#f2f2f2"))
+    letter = next((c for c in (name or "") if c.isalnum()), "?").upper()
+    p.drawText(out.rect(), Qt.AlignmentFlag.AlignCenter, letter)
+    p.end()
+    return out
+
+
 def label(text="", name=None, wrap=True):
     l = QLabel(text)
     if name:

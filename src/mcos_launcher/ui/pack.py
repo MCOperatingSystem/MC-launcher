@@ -9,8 +9,8 @@ from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QHBoxLayout, QLabel, QLine
                              QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import content, crash, curseforge, instances, mcos_mods, modrinth, net, updater
-from .common import (Row, button, default_pack_picture, hbox, images, label, message, nice_count, rounded,
-                     run_job, search_box)
+from .common import (Row, button, hbox, images, label, letter_picture, message, nice_count, rounded, run_job,
+                     search_box)
 from .home import pack_picture
 
 KIND_NAMES = {"mods": "Mods", "resourcepack": "Resource packs", "shaderpack": "Shaders"}
@@ -424,7 +424,7 @@ class AddContentScreen(QWidget):
                 downloads = f"{nice_count(h['downloads'])} downloads" if h.get("downloads") else ""
                 detail = h.get("description", "")
                 extra = " · ".join(x for x in (by, downloads) if x)
-                row = Row(h["title"], detail + ("\n" + extra if extra else ""), default_pack_picture(), [add], 56)
+                row = Row(h["title"], detail + ("\n" + extra if extra else ""), letter_picture(h["title"]), [add], 56)
                 images().get(h.get("icon"), row.set_picture)
                 self.list.addWidget(row)
             self.list.addStretch()

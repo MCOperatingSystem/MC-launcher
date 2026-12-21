@@ -9,6 +9,7 @@ URL:            https://github.com/MCOperatingSystem/MC-launcher
 ExclusiveArch:  x86_64
 Requires:       python3 >= 3.10
 Requires:       python3-pyqt6
+Requires:       qt6-qtimageformats
 Requires:       python3-pyqt6-webengine
 Requires:       python3-xlib
 Requires:       xorg-x11-server-Xvfb
