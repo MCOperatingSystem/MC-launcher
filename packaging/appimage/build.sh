@@ -43,6 +43,9 @@ tar -xzf "$work/jre.tar.gz" -C "$app/jre" --strip-components=1
 # check it starts before packing it up
 QT_QPA_PLATFORM=offscreen "$app/AppRun" --version | grep -qF "$version"
 
+# mktemp made some folders private; everyone who runs the AppImage must be able to read it
+chmod -R a+rX "$app"
+
 curl -fsSL -o "$work/appimagetool" \
     https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 chmod +x "$work/appimagetool"
