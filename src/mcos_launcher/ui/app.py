@@ -126,6 +126,31 @@ class KeyNav(QObject):
         return False
 
 
+class NoAccountScreen(Screen):
+    """Play pressed with no Microsoft account: sign in, or play Minecraft's demo."""
+
+    def __init__(self, window):
+        super().__init__("Sign in to play", "The full game needs the Microsoft account you bought Minecraft "
+                                            "with. Without one you can play the demo.")
+        self.window = window
+        self.pack = None
+        self.sign_in = button("Sign in with Microsoft", self._sign_in, "primary")
+        self.demo = button("Play the demo", self._demo)
+        self.outer.addWidget(hbox(self.sign_in, self.demo, None))
+        self.outer.addStretch()
+
+    def show_for(self, pack):
+        self.pack = pack
+        self.sign_in.setFocus()
+
+    def _sign_in(self):
+        pack = self.pack
+        self.window.start_signin(lambda: self.window.play(pack))
+
+    def _demo(self):
+        self.window.play(self.pack, demo=True)
+
+
 class Window(QWidget):
     def __init__(self, fullscreen=True):
         super().__init__()
@@ -153,7 +178,9 @@ class Window(QWidget):
         self.account_button = button("Sign in", self.open_account, "flat")
         bl.addWidget(self.account_button)
         bl.addWidget(button("Settings", self.open_settings, "flat"))
-        bl.addWidget(button("✕  Close", self.close, "flat"))
+        # only on the home screen: elsewhere players took it for "close this screen"
+        self.close_button = button("✕  Quit", self.close, "flat")
+        bl.addWidget(self.close_button)
         lay.addWidget(bar)
         self.problem = label("", "error")
         self.problem.setStyleSheet("background: #3a1f1f; color: #ffb4ae; padding: 10px 24px;")
@@ -178,8 +205,9 @@ class Window(QWidget):
         self.signin = SignInScreen()
         self.account = AccountScreen()
         self.settings = SettingsScreen(self)
+        self.no_account = NoAccountScreen(self)
         for w in (self.home, self.new, self.mcos, self.modrinth, self.custom, self.pack, self.add, self.busy,
-                  self.play_screen, self.crash, self.signin, self.account, self.settings):
+                  self.play_screen, self.crash, self.signin, self.account, self.settings, self.no_account):
             self.stack.addWidget(w)
         self.history = []
         self.after_signin = None
@@ -227,6 +255,7 @@ class Window(QWidget):
             self.history.append(current)
         self.stack.setCurrentWidget(screen)
         self.back_button.setVisible(screen is not self.home and screen not in (self.busy, self.play_screen))
+        self.close_button.setVisible(screen is self.home)
         if screen is self.home:
             self.history.clear()
             self.home.refresh()
@@ -334,22 +363,24 @@ class Window(QWidget):
 
     # ---- playing ----
 
-    def play(self, pack):
+    def play(self, pack, demo=False):
         if pack is None:
             return
         self.current_pack = pack
         prism = Prism.find()
-        if prism and not prism.is_set_up():
-            self.start_signin(lambda: self.play(pack))
+        if prism and not demo and not prism.playable_account():
+            self.no_account.show_for(pack)
+            self.go(self.no_account)
             return
         self.go(self.play_screen)
-        self.play_screen.play(pack)
+        self.play_screen.play(pack, demo=demo)
 
     def after_play(self, result):
         self.show_again()
         kind = result.get("result")
         if kind == "signin":
-            self.start_signin(lambda: self.play(self.current_pack))
+            self.no_account.show_for(self.current_pack)
+            self.go(self.no_account)
         elif kind in ("crashed", "failed", "stuck") and (result.get("problems") or kind != "crashed"):
             self.crash.show_result(self.current_pack, result)
             self.go(self.crash, remember=False)

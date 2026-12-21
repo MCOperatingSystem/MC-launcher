@@ -14,6 +14,32 @@ from .common import button, hbox, label, message
 from .stream import StreamView
 
 
+DEMO_NAME = "Player"
+# What Prism asks when there's no Microsoft account, and the keys that answer it
+DEMO_ANSWERS = {
+    "Quick Setup": ["Escape"],       # its sign-in page: skip
+    "No Accounts": ["Escape"],       # "open the account manager?": no
+    "Play demo?": ["Tab", "space"],  # "Play Demo" (Cancel has the focus)
+    "Player name": ["Return"],       # the name it already shows
+}
+
+
+def answer_demo_question(screen):
+    wins = screen.questions()
+    if not wins:
+        return True
+    title = wins[-1][4]
+    keys = next((k for t, k in DEMO_ANSWERS.items() if t in title), None)
+    if keys is None:
+        return False
+    time.sleep(1.0)  # the window takes a moment to be ready for keys
+    for k in keys:
+        screen.press(k)
+        time.sleep(0.3)
+    time.sleep(1.5)
+    return True
+
+
 class NeedsSignIn(Exception):
     pass
 
@@ -63,15 +89,16 @@ class PlayScreen(QWidget):
             return
         super().keyPressEvent(e)
 
-    def play(self, pack, world=None, server=None):
+    def play(self, pack, world=None, server=None, demo=False):
         self.pack = pack
+        self.demo = demo
         self.cancel_flag.clear()
         self.title.setText(pack.name)
         self.status.setText("Starting…")
         self.stack.setCurrentWidget(self.empty)
         self.cancel_button.setEnabled(True)
         self.cancel_button.setFocus()
-        threading.Thread(target=self._run, args=(pack, world, server), daemon=True).start()
+        threading.Thread(target=self._run, args=(pack, world, server, demo), daemon=True).start()
 
     def cancel(self):
         self.cancel_flag.set()
@@ -95,24 +122,25 @@ class PlayScreen(QWidget):
 
     # ---- in the background ----
 
-    def _run(self, pack, world, server):
+    def _run(self, pack, world, server, demo=False):
         b = self.bridge
         try:
-            result = self._play(pack, world, server)
+            result = self._play(pack, world, server, demo)
         except NeedsSignIn:
             result = {"result": "signin"}
         except Exception as e:
             result = {"result": "error", "detail": message(e)}
         b.finished.emit(result)
 
-    def _play(self, pack, world, server):
+    def _play(self, pack, world, server, demo=False):
         b = self.bridge
         prism = Prism.find()
         if not prism:
             raise RuntimeError("Prism Launcher isn't installed, so Minecraft can't be started. "
                                "Reinstall the MC OS Launcher.")
         prism.prepare()
-        if not prism.is_set_up():
+        account = prism.playable_account()
+        if not account and not demo:
             raise NeedsSignIn()
         iid = prism.instance_id(pack.folder)
         running = prism.game_pid(iid, pack.folder) or procs.running_in(pack.folder)
@@ -137,11 +165,14 @@ class PlayScreen(QWidget):
         except OSError:
             pass  # never a reason not to play
         spec = pack.spec()
-        spec["account"] = prism.playable_account()["id"]
+        if account:
+            spec["account"] = account["id"]
         if screen is not None:
             spec["wrapper"] = paths.libexec("game-env")
         prism.write_instance(spec)
         args = ["--launch", iid]
+        if not account:
+            args += ["--offline", DEMO_NAME]
         if world:
             args += ["--world", world]
         if server:
@@ -150,6 +181,8 @@ class PlayScreen(QWidget):
         launch = Launch(prism, iid, pack.folder, args, screen)
 
         def question():
+            if not account and screen is not None and answer_demo_question(screen):
+                return  # Prism's questions about playing without an account: answered for the player
             b.question.emit(True)
             while not self.cancel_flag.is_set():
                 time.sleep(0.5)

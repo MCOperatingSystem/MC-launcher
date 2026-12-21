@@ -70,11 +70,13 @@ class SignInScreen(QWidget):
         lay.addWidget(self.error)
         self.back_to_prism = button("Show Prism's window", self.show_stream)
         self.back_to_prism.hide()
-        self.own_browser = button("Open it in my browser instead", self.open_in_browser)
+        self.own_browser = button("Open it in my browser", self.open_in_browser)
         self.own_browser.hide()
+        self.here = button("Sign in inside the launcher instead", self.open_here)
+        self.here.hide()
         self.page_url = None
         self.cancel = button("Cancel", lambda: self.stop(False))
-        lay.addWidget(hbox(self.own_browser, self.back_to_prism, None, self.cancel))
+        lay.addWidget(hbox(self.own_browser, self.here, self.back_to_prism, None, self.cancel))
         self.timer = QTimer(self)
         self.timer.setInterval(800)
         self.timer.timeout.connect(self.poll)
@@ -99,6 +101,9 @@ class SignInScreen(QWidget):
         self.urls_seen = 0
         self.page_url = None
         self.own_browser.hide()
+        self.here.hide()
+        self.back_to_prism.hide()
+        self.waiting.setText("Opening Microsoft's sign-in page…")
         self.auto_reset()
         if screen is None:
             # no virtual screen: Prism's own window opens, just this once
@@ -163,36 +168,44 @@ class SignInScreen(QWidget):
             return
         subprocess.Popen(["xdg-open", self.page_url], env=dict(os.environ), stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
-        self.help.setText("Microsoft's sign-in opened in your browser. Sign in there; this screen "
-                          "carries on by itself when you're done.")
+        self.help.setText("This is only needed once.")
 
     def page_loaded(self, ok):
         if not ok and self.browser is not None and self.browser.url().host() != "127.0.0.1":
             self.error.setText("Microsoft's page didn't load here. Check the internet connection, or open it "
-                               "in your browser instead.")
+                               "in your browser.")
             self.error.show()
         else:
             self.error.hide()
 
     def open_page(self, url):
+        """Microsoft's page opens in the computer's own browser (the player asked for that); the page
+        inside the launcher is the fallback."""
         self.page_url = url
+        self.auto_since = None
+        self.open_in_browser()
+        self.waiting.setText("Sign in on the page that opened in your browser.\n"
+                             "This screen carries on by itself when you're done.")
+        self.stack.setCurrentWidget(self.waiting)
+        self.own_browser.setText("Open the page again")
         self.own_browser.show()
-        if self.browser is None and QWebEngineView is not None:
+        self.here.setVisible(QWebEngineView is not None)
+        self.back_to_prism.show()
+
+    def open_here(self):
+        if not self.page_url or QWebEngineView is None:
+            return
+        if self.browser is None:
             self.browser = QWebEngineView()
             self.browser.loadFinished.connect(self.page_loaded)
             self.stack.addWidget(self.browser)
-        if self.browser is None:
-            self.open_in_browser()
-            return
         profile = QWebEngineProfile(self)  # nothing kept after the sign-in
         page = SignInPage(profile, self.prism, self.env(), self.browser)
         self.browser.setPage(page)
-        self.browser.setUrl(QUrl(url))
-        self.auto_since = None
-        self.help.setText("Sign in with the Microsoft account you play Minecraft with. "
-                          "This is only needed once.")
+        self.browser.setUrl(QUrl(self.page_url))
+        self.help.setText("Sign in with the Microsoft account you play Minecraft with. This is only needed once.")
         self.stack.setCurrentWidget(self.browser)
-        self.back_to_prism.show()
+        self.here.hide()
         self.browser.setFocus()
 
     def poll(self):
