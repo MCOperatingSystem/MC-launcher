@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Signing in to Microsoft, done by Prism Launcher (its sign-in is the one Minecraft accepts),
-shown inside the launcher: Prism's window is streamed from the virtual screen, and the Microsoft
-page Prism opens comes up in a browser inside this screen."""
+"""Signing in to Microsoft, done by Prism Launcher (its sign-in is the one Minecraft accepts).
+Prism runs on a hidden screen; the launcher presses its buttons, and Microsoft's page opens over the
+launcher in a separate small program (mcos-launcher --sign-in-page) that's gone, with all its memory,
+once the sign-in is done."""
 
+import json
 import os
 import subprocess
+import sys
 import time
 
-from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QStackedWidget, QVBoxLayout, QWidget
 
 from .. import paths, procs, xscreen
@@ -15,27 +18,15 @@ from ..prism import Prism
 from .common import button, hbox, label
 from .stream import StreamView
 
-try:
-    from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
-    from PyQt6.QtWebEngineWidgets import QWebEngineView
-except ImportError:  # no QtWebEngine: the page opens in the computer's browser instead
-    QWebEngineView = None
 
-
-if QWebEngineView is not None:
-    class SignInPage(QWebEnginePage):
-        def __init__(self, profile, prism, env, parent=None):
-            super().__init__(profile, parent)
-            self.prism = prism
-            self.env = env
-
-        def acceptNavigationRequest(self, url, kind, main_frame):
-            if url.scheme() == "prismlauncher":
-                # Prism registered itself for these links: hand the answer to it
-                subprocess.Popen(self.prism.command + [url.toString()], env=self.env,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                return False
-            return super().acceptNavigationRequest(url, kind, main_frame)
+def page_command(url, prism_command, fullscreen):
+    entry = os.path.realpath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
+    if os.path.basename(entry) == "mcos-launcher":
+        cmd = [sys.executable, entry]
+    else:
+        cmd = ["mcos-launcher"]
+    cmd += ["--sign-in-page", url, json.dumps(prism_command)]
+    return cmd + (["--fullscreen"] if fullscreen else [])
 
 
 class SignInScreen(QWidget):
@@ -63,20 +54,20 @@ class SignInScreen(QWidget):
         self.stack.addWidget(self.waiting)
         self.stream = StreamView(self.screen)
         self.stack.addWidget(self.stream)
-        self.browser = None  # made when Prism first opens a page (it's heavy)
+        self.page = None  # the sign-in page's own program
         lay.addWidget(self.stack, 1)
         self.error = label("", "error")
         self.error.hide()
         lay.addWidget(self.error)
         self.back_to_prism = button("Show Prism's window", self.show_stream)
         self.back_to_prism.hide()
-        self.own_browser = button("Open it in my browser", self.open_in_browser)
+        self.again = button("Open the sign-in page again", self.open_here, "primary")
+        self.again.hide()
+        self.own_browser = button("Use my browser instead", self.open_in_browser)
         self.own_browser.hide()
-        self.here = button("Sign in inside the launcher instead", self.open_here)
-        self.here.hide()
         self.page_url = None
         self.cancel = button("Cancel", lambda: self.stop(False))
-        lay.addWidget(hbox(self.own_browser, self.here, self.back_to_prism, None, self.cancel))
+        lay.addWidget(hbox(self.again, self.own_browser, self.back_to_prism, None, self.cancel))
         self.timer = QTimer(self)
         self.timer.setInterval(800)
         self.timer.timeout.connect(self.poll)
@@ -101,7 +92,7 @@ class SignInScreen(QWidget):
         self.urls_seen = 0
         self.page_url = None
         self.own_browser.hide()
-        self.here.hide()
+        self.again.hide()
         self.back_to_prism.hide()
         self.waiting.setText("Opening Microsoft's sign-in page…")
         self.auto_reset()
@@ -144,9 +135,8 @@ class SignInScreen(QWidget):
             return
         now = time.monotonic()
         first_seen = self.auto_pressed.setdefault(step + "-seen", now)
-        last = self.auto_pressed.get(step)
-        # give the window a moment to be ready, and press again if nothing happened
-        if now - first_seen >= 1.5 and (last is None or now - last >= 6):
+        # once per window, after a moment for it to be ready (pressing again would open the page again)
+        if now - first_seen >= 1.5 and step not in self.auto_pressed:
             self.auto_pressed[step] = now
             self.screen.press("space")
 
@@ -168,45 +158,36 @@ class SignInScreen(QWidget):
             return
         subprocess.Popen(["xdg-open", self.page_url], env=dict(os.environ), stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
-        self.help.setText("This is only needed once.")
-
-    def page_loaded(self, ok):
-        if not ok and self.browser is not None and self.browser.url().host() != "127.0.0.1":
-            self.error.setText("Microsoft's page didn't load here. Check the internet connection, or open it "
-                               "in your browser.")
-            self.error.show()
-        else:
-            self.error.hide()
-
-    def open_page(self, url):
-        """Microsoft's page opens in the computer's own browser (the player asked for that); the page
-        inside the launcher is the fallback."""
-        self.page_url = url
-        self.auto_since = None
-        self.open_in_browser()
+        self.close_page()
         self.waiting.setText("Sign in on the page that opened in your browser.\n"
                              "This screen carries on by itself when you're done.")
-        self.stack.setCurrentWidget(self.waiting)
-        self.own_browser.setText("Open the page again")
-        self.own_browser.show()
-        self.here.setVisible(QWebEngineView is not None)
-        self.back_to_prism.show()
+        self.again.show()
+
+    def open_page(self, url):
+        self.page_url = url
+        self.auto_since = None
+        self.open_here()
 
     def open_here(self):
-        if not self.page_url or QWebEngineView is None:
+        """Microsoft's page, over the launcher, in its own program."""
+        if not self.page_url:
             return
-        if self.browser is None:
-            self.browser = QWebEngineView()
-            self.browser.loadFinished.connect(self.page_loaded)
-            self.stack.addWidget(self.browser)
-        profile = QWebEngineProfile(self)  # nothing kept after the sign-in
-        page = SignInPage(profile, self.prism, self.env(), self.browser)
-        self.browser.setPage(page)
-        self.browser.setUrl(QUrl(self.page_url))
-        self.help.setText("Sign in with the Microsoft account you play Minecraft with. This is only needed once.")
-        self.stack.setCurrentWidget(self.browser)
-        self.here.hide()
-        self.browser.setFocus()
+        self.close_page()
+        window = self.window()
+        self.page = subprocess.Popen(page_command(self.page_url, self.prism.command,
+                                                  bool(window and window.isFullScreen())),
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.waiting.setText("Sign in on Microsoft's page.\nThis screen carries on by itself when you're done.")
+        self.stack.setCurrentWidget(self.waiting)
+        self.again.hide()
+        self.own_browser.show()
+        self.back_to_prism.show()
+
+    def close_page(self):
+        if self.page is not None:
+            if self.page.poll() is None:
+                procs.stop_tree(self.page.pid)
+            self.page = None
 
     def poll(self):
         if self.prism.playable_account():
@@ -217,6 +198,12 @@ class SignInScreen(QWidget):
                 urls = [u.strip() for u in f if u.strip()]
         except OSError:
             urls = []
+        if self.page is not None and self.page.poll() is not None:
+            # the page was closed before the sign-in finished
+            self.page = None
+            self.waiting.setText("The sign-in page was closed.")
+            self.again.show()
+            self.again.setFocus()
         if len(urls) > self.urls_seen:
             self.urls_seen = len(urls)
             if urls[-1].startswith(("https://", "http://")):
@@ -237,8 +224,7 @@ class SignInScreen(QWidget):
     def stop(self, ok):
         self.timer.stop()
         self.stream.stop()
-        if self.browser is not None:
-            self.browser.setUrl(QUrl("about:blank"))
+        self.close_page()
         if self.proc:
             procs.stop_tree(self.proc.pid)
             self.proc = None

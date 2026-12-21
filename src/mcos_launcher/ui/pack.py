@@ -47,8 +47,16 @@ class PackScreen(QWidget):
         info.addStretch()
         head.addLayout(info, 1)
         self.play_button = button("▶  Play", lambda: self.play.emit(self.pack), "play")
-        head.addWidget(self.play_button)
+        self.delete_button = button("Delete", self.press_delete, "danger")
+        self.delete_button.setMinimumHeight(64)
+        side = QVBoxLayout()
+        side.addWidget(self.play_button)
+        side.addWidget(self.delete_button)
+        head.addLayout(side)
         lay.addLayout(head)
+        self.delete_note = label("", "error")
+        self.delete_note.hide()
+        lay.addWidget(self.delete_note)
 
         tabs = QButtonGroup(self)
         self.pages = QStackedWidget()
@@ -86,7 +94,29 @@ class PackScreen(QWidget):
         for l in self.lists.values():
             l.refresh()
         self.settings.refresh()
+        self.reset_delete()
         self.play_button.setFocus()
+
+    def reset_delete(self):
+        self.delete_button.setText("Delete")
+        self.delete_note.hide()
+
+    def press_delete(self):
+        """First press asks, second press deletes."""
+        if self.delete_button.text() == "Delete":
+            self.delete_button.setText("Yes, delete it")
+            self.delete_note.setText(f"Delete “{self.pack.name}”? Its worlds go too (kept in the trash folder "
+                                     "for a week). Press “Yes, delete it”, or Play to keep it.")
+            self.delete_note.show()
+            self.delete_button.setFocus()
+            return
+        problem = delete_pack(self.pack)
+        if problem:
+            self.reset_delete()
+            self.delete_note.setText(problem)
+            self.delete_note.show()
+            return
+        self.deleted.emit()
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
@@ -262,7 +292,6 @@ class PackSettings(QWidget):
             box.setChecked(bool(value))
             box.blockSignals(False)
         self.follow.setVisible(p.loader in (None, "fabric") and p.kind != "modrinth")
-        self.delete.setText("Delete this pack")
         self.note.setText("")
 
     def _memory_text(self, v):
@@ -279,34 +308,24 @@ class PackSettings(QWidget):
             self.screen.name.setText(name)
 
     def delete_pack(self):
-        if self.delete.text() != "Press again to delete it":
-            self.delete.setText("Press again to delete it")
-            self.note.setText("Its worlds go too. (They're kept in the trash folder for a week.)")
-            return
-        from .. import procs
-        from ..prism import Prism
-        pack = self.screen.pack
-        if procs.running_in(pack.folder):
-            self.note.setText("Minecraft is running this pack. Close the game first, then delete it.")
-            self.delete.setText("Delete this pack")
-            return
-        try:
-            instances.delete(pack)
-        except OSError as e:
-            self.note.setText(f"The pack couldn't be deleted ({e.strerror or e}). Close anything that "
-                              "has its files open and try again.")
-            self.delete.setText("Delete this pack")
-            return
-        prism = Prism.find()
-        if prism:
-            prism.remove_instance(pack.folder)
-        self.screen.deleted.emit()
+        self.screen.press_delete()
 
-    def ask(self):
-        """Delete button pressed once already: the next press deletes."""
-        self.delete.setText("Delete this pack")
-        self.delete_pack()
-        self.delete.setFocus()
+
+def delete_pack(pack):
+    """Deletes a pack (to the trash folder). Returns what went wrong, in words, or None."""
+    from .. import procs
+    from ..prism import Prism
+    if procs.running_in(pack.folder):
+        return "Minecraft is running this pack. Close the game first, then delete it."
+    try:
+        instances.delete(pack)
+    except OSError as e:
+        return (f"The pack couldn't be deleted ({e.strerror or e}). Close anything that has its files open "
+                "and try again.")
+    prism = Prism.find()
+    if prism:
+        prism.remove_instance(pack.folder)
+    return None
 
 
 class AddContentScreen(QWidget):
