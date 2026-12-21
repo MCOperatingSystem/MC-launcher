@@ -163,7 +163,7 @@ jobs:
           packaging/arch/arch-arm.sh '
             pacman -U --noconfirm out/*.pkg.tar.zst
             mcos-launcher --version
-            prismlauncher --version
+            QT_QPA_PLATFORM=offscreen prismlauncher --version
             command -v Xvfb'
 
   # The MCOS Store's "Build from source" (mcos-build.json), as a normal user like on a player's computer
