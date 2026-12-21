@@ -109,6 +109,7 @@ class Problem:
         self.java = info.get("java")
         self.file = info.get("file")
         self.detail = info.get("detail")
+        self.log = info.get("log")  # the log's own words, shown when nothing better is known
 
     def key(self):
         return (self.kind, (self.mod or "").lower(), (self.other or "").lower(), self.file)
@@ -185,10 +186,41 @@ def _read(path, tail=None):
         return None
 
 
+PRISM_GAME_FAILED = re.compile(r"Game crashed\.|Process exited with code -?[1-9]|exited with code: ?-?[1-9]|"
+                               r"Process crashed")
+ERROR_LINE = re.compile(r"Exception|Error|Caused by|FAILED|failed|Incompatible|requires|crash", re.IGNORECASE)
+
+
 def crashed(logs):
+    """The game ended by a crash, not by the player closing it."""
+    from .prism import CRASHED, WINDOW_OPEN
     text = (logs.get("crash") or "") + (logs.get("latest") or "")
-    from .prism import CRASHED
-    return bool(logs.get("crash")) or bool(CRASHED.search(text))
+    if logs.get("crash") or CRASHED.search(text):
+        return True
+    if PRISM_GAME_FAILED.search(logs.get("prism") or ""):
+        return True
+    # it never got as far as opening its window, and the log says something went wrong
+    latest = logs.get("latest") or ""
+    return bool(latest) and not WINDOW_OPEN.search(latest) and error_lines({"latest": latest}) is not None
+
+
+def error_lines(logs, limit=12):
+    """The lines of the logs that say what went wrong, for when no known cause is found."""
+    for source in ("crash", "latest", "prism"):
+        lines = [l.rstrip() for l in (logs.get(source) or "").splitlines()]
+        picked = []
+        for i, line in enumerate(lines):
+            if ERROR_LINE.search(line) and "Narrator" not in line and "Realms" not in line:
+                picked.append(re.sub(r"^\[[^\]]*\] \[[^\]]*\]: ", "", line.strip()))
+                # the lines right under an exception say where it happened
+                for follow in lines[i + 1:i + 3]:
+                    if follow.strip().startswith(("at ", "- ", "Caused by")):
+                        picked.append("    " + follow.strip())
+            if len(picked) >= limit:
+                break
+        if picked:
+            return "\n".join(dict.fromkeys(picked))[:2000]
+    return None
 
 
 def _name_of(jars, mod_id):
@@ -277,6 +309,11 @@ def diagnose(pack, logs, did_not_start=False):
     if not found and crashed(logs):
         d = re.search(r"Description: ([^\n]+)", logs.get("crash") or "")
         add(Problem("unknown", detail=d.group(1) if d else None))
+    # what the game said, for anything the launcher can't fix by itself
+    said = error_lines(logs) if found else None
+    for p in found:
+        if p.kind in ("unknown", "graphics", "mod_crashed", "incompatible", "broken_config") and not p.log:
+            p.log = said
     return found
 
 

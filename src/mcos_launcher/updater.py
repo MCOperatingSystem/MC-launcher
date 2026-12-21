@@ -35,7 +35,7 @@ def loaders_for(kind, loader):
     if kind == "resourcepack":
         return ["minecraft"]
     if kind == "shaderpack":
-        return ["iris", "optifine", "canvas", "vanilla"]
+        return ["iris"]
     return None
 
 
@@ -55,7 +55,8 @@ class Updater:
 
     def items(self, pack):
         out = []
-        for kind in ("mods", "resourcepack", "shaderpack"):
+        # resource packs and shaders are shared by every pack, so no one pack's update may swap them
+        for kind in ("mods",):
             for m in pack.content(kind):
                 m["sha1"] = net.file_hash(m["path"])
                 out.append(m)

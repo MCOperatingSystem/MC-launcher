@@ -28,7 +28,7 @@ def search(query, kind="mods", minecraft=None, loader=None, offset=0, limit=30, 
     if kind == "mods" and loader:
         facets.append([f"categories:{l}" for l in mod_loaders(loader)])
     if kind == "shaderpack":
-        pass  # shaders work with any loader that has a shader mod
+        facets.append(["categories:iris"])  # MC OS plays shaders with Iris
     url = (f"{API}/search?query={urllib.parse.quote(query or '')}&facets={_q(facets)}"
            f"&offset={offset}&limit={limit}&index={sort}")
     data = net.cached_json(url, 300)

@@ -2,6 +2,7 @@
 """Play: hands the pack to a hidden Prism, keeps the player posted, shows Prism's window only if it
 asks something, hides the launcher while the game runs, and explains crashes afterwards."""
 
+import os
 import threading
 import time
 
@@ -160,8 +161,14 @@ class PlayScreen(QWidget):
         except Exception:
             pass  # offline: the keybind mods come next time
         try:
+            content.ensure_iris(pack, b.status.emit)
+        except Exception:
+            pass  # offline, or no Iris for this Minecraft yet: plays without shaders
+        try:
             shared.link_folders(pack)
             shared.keybinds_in(pack)
+            shared.fullscreen_by_default(pack)
+            shared.resource_packs_on(pack)
         except OSError:
             pass  # never a reason not to play
         spec = pack.spec()
@@ -249,7 +256,8 @@ class CrashScreen(QWidget):
         scroll.setWidget(self.body)
         lay.addWidget(scroll, 1)
         self.again = button("Play again", self.play_again.emit, "primary")
-        lay.addWidget(hbox(self.again, button("Back", self.back.emit), None))
+        self.open_log = button("Open the game's log", self._open_log)
+        lay.addWidget(hbox(self.again, self.open_log, button("Back", self.back.emit), None))
 
     def show_result(self, pack, result):
         self.pack = pack
@@ -274,6 +282,12 @@ class CrashScreen(QWidget):
             e = label(p.explanation(), "dim")
             e.setStyleSheet("background: transparent;")
             bl.addWidget(e)
+            if getattr(p, "log", None):
+                lg = label("What the game said:\n" + p.log, "dim")
+                lg.setStyleSheet("background: #121418; border-radius: 8px; padding: 10px; "
+                                 "font-family: monospace; font-size: 14px;")
+                lg.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                bl.addWidget(lg)
             actions = []
             mod = p.mod if p.kind in ("mod_crashed", "wrong_minecraft", "incompatible", "other_version",
                                       "missing_mod", "java_too_old") else None
@@ -294,6 +308,11 @@ class CrashScreen(QWidget):
                                           "press Play again.", "subtitle"))
         self.body_lay.addStretch()
         self.again.setFocus()
+
+    def _open_log(self):
+        from .pack import open_folder
+        latest = os.path.join(self.pack.folder, "logs", "latest.log")
+        open_folder(latest if os.path.exists(latest) else self.pack.folder)
 
     def turn_off(self, mod, box):
         name = crash.turn_off(self.pack, mod)
