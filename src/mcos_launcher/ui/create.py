@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Making a pack: MC OS packs, Modrinth modpacks, or a custom pack (version + mod loader)."""
 
+import re
+
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QScrollArea,
+from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QProgressBar, QScrollArea,
                              QVBoxLayout, QWidget)
 
 from .. import content, instances, modrinth, versions
@@ -36,13 +38,30 @@ class Busy(QWidget):
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status = label("", "subtitle")
         self.status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedSize(640, 14)
         lay.addWidget(self.title)
+        lay.addSpacing(18)
+        lay.addWidget(self.bar, 0, Qt.AlignmentFlag.AlignHCenter)
+        lay.addSpacing(10)
         lay.addWidget(self.status)
         lay.addStretch()
 
     def show_work(self, title, status="Working…"):
         self.title.setText(title)
-        self.status.setText(status)
+        self.set_status(status)
+
+    def set_status(self, text):
+        """"Downloading mods (3/40)…" fills the bar to 3/40 and shows "Downloading mods…"."""
+        m = re.search(r"\s*\((\d+)/(\d+)\)", text)
+        if m and int(m.group(2)):
+            self.bar.setRange(0, int(m.group(2)))
+            self.bar.setValue(int(m.group(1)))
+            text = text[:m.start()] + text[m.end():]
+        else:
+            self.bar.setRange(0, 0)  # moving bar: how long isn't known
+        self.status.setText(text)
 
 
 class NewPackScreen(Screen):
