@@ -248,7 +248,6 @@ class Window(QWidget):
         self.add.changed.connect(lambda: None)
         self.play_screen.done.connect(self.after_play)
         self.play_screen.needs_signin.connect(lambda: None)
-        self.play_screen.hide_launcher.connect(self.hide)
         self.crash.play_again.connect(lambda: self.play(self.current_pack))
         self.crash.back.connect(lambda: self.open_pack(self.current_pack, replace=True))
         self.signin.finished.connect(self.signed_in)
@@ -554,7 +553,7 @@ def main(argv):
     app = QApplication([argv[0]] + [a for a in argv[1:] if a.startswith("-platform")])
     app.setApplicationName("MC OS Launcher")
     app.setDesktopFileName("mcos-launcher")
-    # the window hides while Minecraft runs: only the Close button ends the launcher
+    # windows come and go (sign-in page, Prism): only the Quit button ends the launcher
     app.setQuitOnLastWindowClosed(False)
     font = app.font()
     font.setPixelSize(17)

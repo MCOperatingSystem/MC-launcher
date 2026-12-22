@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Play: hands the pack to a hidden Prism, keeps the player posted, shows Prism's window only if it
-asks something, hides the launcher while the game runs, and explains crashes afterwards."""
+asks something, stays open behind the game, and explains crashes afterwards."""
 
 import os
 import threading
@@ -56,7 +56,6 @@ class PlayScreen(QWidget):
     """Shown while a pack starts. done(result) when the game has closed (or didn't start)."""
     done = pyqtSignal(object)
     needs_signin = pyqtSignal()
-    hide_launcher = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -81,7 +80,7 @@ class PlayScreen(QWidget):
         self.bridge = PlayBridge()
         self.bridge.status.connect(self.status.setText)
         self.bridge.question.connect(self.on_question)
-        self.bridge.game_window.connect(self.hide_launcher.emit)
+        self.bridge.game_window.connect(self.on_game_window)
         self.bridge.finished.connect(self.on_finished)
 
     def keyPressEvent(self, e):
@@ -98,6 +97,7 @@ class PlayScreen(QWidget):
         self.status.setText("Starting…")
         self.stack.setCurrentWidget(self.empty)
         self.cancel_button.setEnabled(True)
+        self.cancel_button.show()
         self.cancel_button.setFocus()
         threading.Thread(target=self._run, args=(pack, world, server, demo), daemon=True).start()
 
@@ -116,6 +116,11 @@ class PlayScreen(QWidget):
             self.stream.stop()
             self.stack.setCurrentWidget(self.empty)
             self.status.setText("Getting Minecraft ready…")
+
+    def on_game_window(self):
+        # the launcher stays open behind the game (players took a vanishing launcher for a crash)
+        self.status.setText("Minecraft is running. Close it to come back here.")
+        self.cancel_button.hide()
 
     def on_finished(self, result):
         self.stream.stop()
