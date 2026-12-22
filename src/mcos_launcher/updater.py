@@ -409,8 +409,9 @@ class SmokeTest:
     WORLD_TIMEOUT = 6 * 60
     SETTLE = 30
 
-    def __init__(self, prism, root, log):
+    def __init__(self, prism, root, log, cancelled=None):
         self.prism, self.root, self.log = prism, root, log
+        self.cancelled = cancelled or (lambda: False)
 
     def run(self, spec, world=None):
         if not self.prism:
@@ -495,6 +496,8 @@ class SmokeTest:
         while True:
             time.sleep(2)
             now = time.time()
+            if self.cancelled():
+                return "cancelled", "stopped"
             try:
                 crash = [f for f in os.listdir(reports) if f.endswith(".txt")]
             except OSError:

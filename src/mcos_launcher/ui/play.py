@@ -3,11 +3,12 @@
 asks something, stays open behind the game, and explains crashes afterwards."""
 
 import os
+import re
 import threading
 import time
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
-from PyQt6.QtWidgets import QScrollArea, QStackedWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QProgressBar, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
 from .. import content, crash, net, paths, procs, shared, xscreen
 from ..prism import Launch, Prism
@@ -266,10 +267,18 @@ class CrashScreen(QWidget):
         lay.addWidget(scroll, 1)
         self.again = button("Play again", self.play_again.emit, "primary")
         self.open_log = button("Open the game's log", self._open_log)
-        lay.addWidget(hbox(self.again, self.open_log, button("Back", self.back.emit), None))
+        self.hunt_button = button("Try to fix the pack automatically", self.start_hunt)
+        self.hunt_button.setToolTip("Starts the pack again and again with half of its mods until the one that "
+                                    "crashes it is found, then turns it off. Takes a while.")
+        self.back_button = button("Back", self.back.emit)
+        lay.addWidget(hbox(self.again, self.hunt_button, self.open_log, self.back_button, None))
+        self.hunt_stop = threading.Event()
+        self.hunting = False
 
     def show_result(self, pack, result):
         self.pack = pack
+        self.hunt_button.setVisible(any(not m["disabled"] for m in pack.content("mods")))
+        self.hunt_button.setText("Try to fix the pack automatically")
         while self.body_lay.count():
             w = self.body_lay.takeAt(0).widget()
             if w:
@@ -324,6 +333,73 @@ class CrashScreen(QWidget):
                                           "press Play again.", "subtitle"))
         self.body_lay.addStretch()
         self.again.setFocus()
+
+    # ---- finding the broken mod by halving ----
+
+    def start_hunt(self):
+        if self.hunting:
+            self.hunt_stop.set()
+            self.hunt_button.setText("Stopping…")
+            return
+        from .common import run_job
+        from .. import modhunt
+        self.hunting = True
+        self.hunt_stop.clear()
+        self.hunt_button.setText("Stop the search")
+        for b in (self.again, self.back_button):
+            b.setEnabled(False)
+        box = QWidget()
+        box.setStyleSheet("background: #1c1f24; border-radius: 12px;")
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(18, 14, 18, 14)
+        head = label("Looking for the broken mod")
+        head.setStyleSheet("font-size: 21px; font-weight: 700; background: transparent;")
+        bl.addWidget(head)
+        bl.addWidget(label("The pack starts in the background with half of its mods, then half of the half "
+                           "that crashed, and so on. Mods always start with the mods they need. Each start can "
+                           "take a few minutes.", "dim"))
+        bar = QProgressBar()
+        bar.setTextVisible(False)
+        bar.setFixedHeight(12)
+        bl.addWidget(bar)
+        status = label("Getting ready…", "subtitle")
+        bl.addWidget(status)
+        self.body_lay.insertWidget(0, box)
+        pack = self.pack
+
+        def show_status(text):
+            m = re.search(r"\s*\((\d+)/(\d+)\)", text)
+            if m:
+                bar.setRange(0, int(m.group(2)))
+                bar.setValue(int(m.group(1)) - 1)
+                text = text[:m.start()] + text[m.end():]
+            status.setText(text)
+
+        def work(report):
+            test = modhunt.smoke_test(pack, self.hunt_stop.is_set)
+            return modhunt.hunt(pack, test, report, self.hunt_stop.is_set)
+
+        def finish(text):
+            self.hunting = False
+            self.hunt_button.setText("Try to fix the pack automatically")
+            for b in (self.again, self.back_button):
+                b.setEnabled(True)
+            bar.hide()
+            status.setText(text)
+
+        def done(r):
+            if r.get("culprit"):
+                name = " and ".join(r["culprit"])
+                text = f"Found it: {name}. It's turned off now"
+                text += (f", with {', '.join(r['off'])}, which can't run without it." if r["off"] else ".")
+                text += (" The pack starts without it. Press Play again." if r.get("confirmed") else
+                         " The pack still crashed without it, so another mod may be broken too: search again.")
+                finish(text + f" ({r['tests']} test starts)")
+                self.hunt_button.setVisible(False)
+            else:
+                finish(r["result"])
+
+        run_job(work, done, lambda e: finish(message(e)), show_status)
 
     def _open_log(self):
         from .pack import open_folder
