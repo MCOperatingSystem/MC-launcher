@@ -286,9 +286,11 @@ class Prism:
                 continue
             procs.stop_tree(pid)
 
-    def game_pid(self, iid, game_dir):
+    def game_pid(self, iid, game_dir, strict=False):
+        """The game Prism runs for instance iid. strict: only by the instance id (when another copy of
+        the same pack may be running from the same folder)."""
         try:
-            real = os.path.realpath(game_dir)
+            real = None if strict else os.path.realpath(game_dir)
         except OSError:
             real = None
         marker = f"/instances/{iid}/"
@@ -299,6 +301,16 @@ class Prism:
             if marker in args or (real and procs.cwd(pid) == real):
                 return pid
         return None
+
+    def free_instance_id(self, game_dir):
+        """Prism runs an instance once at a time: a pack that's already running starts again as
+        another Prism instance (same game folder)."""
+        base = self.instance_id(game_dir)
+        for n in range(1, 10):
+            iid = base if n == 1 else f"{base}-{n}"
+            if self.game_pid(iid, game_dir, strict=True) is None:
+                return iid
+        return base
 
     def log_tail(self, lines=15):
         try:
@@ -316,10 +328,13 @@ class Launch:
 
     STALL = 60  # seconds without download or log progress: Prism waits on a question
 
-    def __init__(self, prism, iid, game_dir, args, screen):
+    def __init__(self, prism, iid, game_dir, args, screen, shared_folder=False):
         self.prism = prism
         self.iid = iid
         self.game_dir = game_dir
+        # another copy of this pack runs from the same folder: its log says nothing about this one
+        self.shared_folder = shared_folder
+        self.pid = None
         self.args = args
         self.screen = screen
         self.started = time.time()
@@ -328,6 +343,9 @@ class Launch:
         self.retried = False
 
     def _game_running(self):
+        if self.shared_folder:
+            self.pid = self.prism.game_pid(self.iid, self.game_dir, strict=True)
+            return self.pid is not None
         latest = os.path.join(self.game_dir, "logs", "latest.log")
         try:
             if os.path.getmtime(latest) >= self.started:
@@ -402,6 +420,11 @@ class Launch:
                 return "stuck"
 
     def wait_for_window(self, timeout=180):
+        if self.pid is None:
+            self.pid = self.prism.game_pid(self.iid, self.game_dir, strict=True)
+        if self.shared_folder:
+            time.sleep(20)  # the log is the other copy's too: give the window a moment
+            return
         latest = os.path.join(self.game_dir, "logs", "latest.log")
         until = time.time() + timeout
         while time.time() < until:
@@ -417,6 +440,10 @@ class Launch:
             time.sleep(0.5)
 
     def _game_alive(self):
+        if self.pid:
+            return procs.alive(self.pid)
+        if self.shared_folder:
+            return self.prism.game_pid(self.iid, self.game_dir, strict=True) is not None
         return (procs.running_in(self.game_dir) is not None
                 or self.prism.game_pid(self.iid, self.game_dir) is not None)
 
@@ -435,7 +462,7 @@ class Launch:
 
     def stop(self):
         procs.stop_tree(self.process.pid)
-        pid = self.prism.game_pid(self.iid, self.game_dir)
+        pid = self.pid or self.prism.game_pid(self.iid, self.game_dir, strict=self.shared_folder)
         if pid:
             procs.stop_tree(pid)
         self.prism.stop_hidden(keep_games=False)

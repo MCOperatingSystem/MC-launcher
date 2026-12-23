@@ -247,7 +247,7 @@ class Window(QWidget):
         self.home.delete_pack.connect(self.ask_delete)
         self.add.changed.connect(lambda: None)
         self.play_screen.done.connect(self.after_play)
-        self.play_screen.needs_signin.connect(lambda: None)
+        self.play_screen.started.connect(self.game_started)
         self.crash.play_again.connect(lambda: self.play(self.current_pack))
         self.crash.back.connect(lambda: self.open_pack(self.current_pack, replace=True))
         self.signin.finished.connect(self.signed_in)
@@ -294,9 +294,9 @@ class Window(QWidget):
     def go_home(self):
         self.go(self.home, remember=False)
 
-    def back(self):
+    def back(self, leaving_play=False):
         current = self.stack.currentWidget()
-        if current in (self.busy, self.play_screen):
+        if current is self.busy or (current is self.play_screen and not leaving_play):
             return
         if current is self.signin:
             self.signin.stop(False)
@@ -394,23 +394,38 @@ class Window(QWidget):
         self.go(self.play_screen)
         self.play_screen.play(pack, demo=demo)
 
+    def game_started(self, pack):
+        """The game's window is open: back to where the player pressed Play (it can start more)."""
+        if self.stack.currentWidget() is self.play_screen:
+            self.back(leaving_play=True)
+
     def after_play(self, result):
-        self.show_again()
+        pack = result.get("pack") or self.current_pack
         kind = result.get("result")
+        if kind == "ok":
+            # a game closed normally: the launcher stays where the player is, with fresh numbers
+            current = self.stack.currentWidget()
+            if current is self.home:
+                self.home.refresh()
+            elif current is self.pack and self.current_pack and self.current_pack.folder == pack.folder:
+                self.pack.show_pack(pack)
+            elif current is self.play_screen and result.get("starting"):
+                self.back(leaving_play=True)
+            return
+        if kind == "cancelled":
+            if self.stack.currentWidget() is self.play_screen and result.get("starting"):
+                self.back(leaving_play=True)
+            return
+        self.current_pack = pack
+        self.show_again()
         if kind == "signin":
-            self.no_account.show_for(self.current_pack)
+            self.no_account.show_for(pack)
             self.go(self.no_account)
-        elif kind in ("crashed", "failed", "stuck") and (result.get("problems") or kind != "crashed"):
-            self.crash.show_result(self.current_pack, result)
+        elif kind in ("crashed", "failed", "stuck"):
+            self.crash.show_result(pack, result)
             self.go(self.crash, remember=False)
-        elif kind == "crashed":
-            self.crash.show_result(self.current_pack, result)
-            self.go(self.crash, remember=False)
-        elif kind == "running":
-            self.open_pack(self.current_pack, replace=True)
-            self.pack.detail.setText("Minecraft is still running for this pack.")
         elif kind == "error":
-            self.open_pack(self.current_pack, replace=True)
+            self.open_pack(pack, replace=True)
             self.pack.detail.setText(result.get("detail", ""))
         else:
             self.go_home()

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Play: hands the pack to a hidden Prism, keeps the player posted, shows Prism's window only if it
-asks something, stays open behind the game, and explains crashes afterwards."""
+asks something, goes back to the launcher once the game is open (packs can run at the same time,
+the same pack twice too), and explains crashes afterwards."""
 
 import os
 import re
@@ -55,8 +56,8 @@ class PlayBridge(QObject):
 
 class PlayScreen(QWidget):
     """Shown while a pack starts. done(result) when the game has closed (or didn't start)."""
-    done = pyqtSignal(object)
-    needs_signin = pyqtSignal()
+    done = pyqtSignal(object)  # result (with "pack") when a game has closed, or didn't start
+    started = pyqtSignal(object)  # the pack whose game window is open: the launcher is free again
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -78,11 +79,8 @@ class PlayScreen(QWidget):
         lay.addWidget(self.stack, 1)
         self.cancel_button = button("Cancel", self.cancel)
         lay.addWidget(hbox(None, self.cancel_button))
-        self.bridge = PlayBridge()
-        self.bridge.status.connect(self.status.setText)
-        self.bridge.question.connect(self.on_question)
-        self.bridge.game_window.connect(self.on_game_window)
-        self.bridge.finished.connect(self.on_finished)
+        self.bridge = None  # the launch being started; games already open have their own
+        self.bridges = set()
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key.Key_Escape and self.stack.currentWidget() is not self.stream:
@@ -93,16 +91,25 @@ class PlayScreen(QWidget):
     def play(self, pack, world=None, server=None, demo=False):
         self.pack = pack
         self.demo = demo
-        self.cancel_flag.clear()
+        self.cancel_flag = threading.Event()
         self.title.setText(pack.name)
         self.status.setText("Starting…")
         self.stack.setCurrentWidget(self.empty)
         self.cancel_button.setEnabled(True)
-        self.cancel_button.show()
         self.cancel_button.setFocus()
-        threading.Thread(target=self._run, args=(pack, world, server, demo), daemon=True).start()
+        b = PlayBridge()
+        self.bridge = b
+        self.bridges.add(b)
+        b.status.connect(lambda text: b is self.bridge and self.status.setText(text))
+        b.question.connect(lambda show: b is self.bridge and self.on_question(show))
+        b.game_window.connect(lambda: self.on_game_window(b, pack))
+        b.finished.connect(lambda result: self.on_finished(b, pack, result))
+        threading.Thread(target=self._run, args=(b, self.cancel_flag, pack, world, server, demo),
+                         daemon=True).start()
 
     def cancel(self):
+        if self.bridge is None:
+            return
         self.cancel_flag.set()
         self.status.setText("Stopping…")
         self.cancel_button.setEnabled(False)
@@ -118,29 +125,33 @@ class PlayScreen(QWidget):
             self.stack.setCurrentWidget(self.empty)
             self.status.setText("Getting Minecraft ready…")
 
-    def on_game_window(self):
-        # the launcher stays open behind the game (players took a vanishing launcher for a crash)
-        self.status.setText("Minecraft is running. Close it to come back here.")
-        self.cancel_button.hide()
+    def on_game_window(self, b, pack):
+        # the game is open: the launcher goes back to normal, this game is watched in the background
+        if b is self.bridge:
+            self.bridge = None
+            self.stream.stop()
+            self.started.emit(pack)
 
-    def on_finished(self, result):
-        self.stream.stop()
-        self.done.emit(result)
+    def on_finished(self, b, pack, result):
+        self.bridges.discard(b)
+        starting = b is self.bridge  # it ended before its window opened (failed, cancelled...)
+        if starting:
+            self.bridge = None
+            self.stream.stop()
+        self.done.emit(dict(result, pack=pack, starting=starting))
 
     # ---- in the background ----
 
-    def _run(self, pack, world, server, demo=False):
-        b = self.bridge
+    def _run(self, b, cancel_flag, pack, world, server, demo=False):
         try:
-            result = self._play(pack, world, server, demo)
+            result = self._play(b, cancel_flag, pack, world, server, demo)
         except NeedsSignIn:
             result = {"result": "signin"}
         except Exception as e:
             result = {"result": "error", "detail": message(e)}
         b.finished.emit(result)
 
-    def _play(self, pack, world, server, demo=False):
-        b = self.bridge
+    def _play(self, b, cancel_flag, pack, world, server, demo=False):
         prism = Prism.find()
         if not prism:
             raise RuntimeError("Prism Launcher isn't installed, so Minecraft can't be started. "
@@ -149,10 +160,9 @@ class PlayScreen(QWidget):
         account = prism.playable_account()
         if not account and not demo:
             raise NeedsSignIn()
-        iid = prism.instance_id(pack.folder)
-        running = prism.game_pid(iid, pack.folder) or procs.running_in(pack.folder)
-        if running:
-            return {"result": "running", "pid": running}
+        # already running: this start is a second copy, as its own Prism instance
+        iid = prism.free_instance_id(pack.folder)
+        again = iid != prism.instance_id(pack.folder) or procs.running_in(pack.folder) is not None
         screen = None
         if xscreen.VirtualScreen.available():
             try:
@@ -186,7 +196,7 @@ class PlayScreen(QWidget):
             spec["account"] = account["id"]
         if screen is not None:
             spec["wrapper"] = paths.libexec("game-env")
-        prism.write_instance(spec)
+        prism.write_instance(spec, iid)
         args = ["--launch", iid]
         if not account:
             args += ["--offline", DEMO_NAME]
@@ -195,13 +205,13 @@ class PlayScreen(QWidget):
         if server:
             args += ["--server", server]
         b.status.emit("Getting Minecraft ready…")
-        launch = Launch(prism, iid, pack.folder, args, screen)
+        launch = Launch(prism, iid, pack.folder, args, screen, shared_folder=again)
 
         def question():
             if not account and screen is not None and answer_demo_question(screen):
                 return  # Prism's questions about playing without an account: answered for the player
             b.question.emit(True)
-            while not self.cancel_flag.is_set():
+            while not cancel_flag.is_set():
                 time.sleep(0.5)
                 if screen is None or not screen.questions():
                     break
@@ -209,13 +219,13 @@ class PlayScreen(QWidget):
                     break
             b.question.emit(False)
 
-        outcome = launch.wait_for_game(status=b.status.emit, question=question, cancelled=self.cancel_flag.is_set)
+        outcome = launch.wait_for_game(status=b.status.emit, question=question, cancelled=cancel_flag.is_set)
         if outcome == "cancelled":
             return {"result": "cancelled"}
         if outcome in ("failed", "stuck"):
             logs = crash.collect_logs(pack, launch.started, prism)
             problems = crash.diagnose(pack, logs, did_not_start=True)
-            return self._after_crash(pack, problems, launch.detail, outcome)
+            return self._after_crash(pack, problems, launch.detail, outcome, b.status.emit)
         b.status.emit("Minecraft is starting…")
         launch.wait_for_window()
         b.game_window.emit()
@@ -232,13 +242,13 @@ class PlayScreen(QWidget):
         if not crash.crashed(logs):
             return {"result": "ok"}
         problems = crash.diagnose(pack, logs)
-        return self._after_crash(pack, problems, None, "crashed")
+        return self._after_crash(pack, problems, None, "crashed", b.status.emit)
 
-    def _after_crash(self, pack, problems, detail, outcome):
+    def _after_crash(self, pack, problems, detail, outcome, status):
         fixed = []
         for p in problems:
             try:
-                done = crash.automatic_fix(pack, p, self.bridge.status.emit)
+                done = crash.automatic_fix(pack, p, status)
             except (net.NetError, content.InstallError, OSError):
                 done = None
             if done:
