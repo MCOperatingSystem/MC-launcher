@@ -28,6 +28,7 @@ LOADER_UIDS = {
 # lines Minecraft logs once its window is up / at the title screen / when it crashed
 WINDOW_OPEN = re.compile(r"Backend library: LWJGL|Sound engine started|OpenAL initialized|"
                          r"Created: \d+x\d+x\d+ minecraft:textures/atlas/")
+STOPPING = re.compile(r"\]: Stopping!\s*$", re.M)
 CRASHED = re.compile(r"---- Minecraft Crash Report ----|#@!@# Game crashed!|Game crashed! Crash report saved to|"
                      r"net\.fabricmc\.loader\.impl\.FormattedException|Incompatible mods found!|"
                      r"Mixin apply for mod .* failed|Missing or unsupported mandatory dependencies")
@@ -447,18 +448,53 @@ class Launch:
         return (procs.running_in(self.game_dir) is not None
                 or self.prism.game_pid(self.iid, self.game_dir) is not None)
 
-    def wait_for_exit(self):
+    def _said_stopping(self):
+        """Minecraft wrote "Stopping!" (its window closed) in this game's own log."""
+        if self.shared_folder:
+            return False  # the log is shared with another copy of the pack
+        latest = os.path.join(self.game_dir, "logs", "latest.log")
+        try:
+            if os.path.getmtime(latest) < self.started:
+                return False
+            with open(latest, "rb") as f:
+                f.seek(max(0, os.path.getsize(latest) - 65536))
+                tail = f.read().decode("utf-8", "replace")
+        except OSError:
+            return False
+        return STOPPING.search(tail) is not None
+
+    def wait_for_exit(self, linger=20):
+        """Returns when the game has ended. A game whose window closed but whose Java keeps running
+        (a mod's thread that never stops) is stopped after `linger` seconds."""
         seen = False
         gone = 0
+        stopping_since = None
         while True:
             time.sleep(2)
             running = self._game_alive()
             seen |= running
             if running:
                 gone = 0
+                if stopping_since is None and self._said_stopping():
+                    stopping_since = time.time()
+                elif stopping_since is not None and time.time() - stopping_since > linger:
+                    self._stop_game()
+                    return
                 continue
             if (seen and (gone := gone + 1) >= 2) or (not seen and self.process.poll() is not None):
                 return
+            if not seen and self._said_stopping():
+                # the game was never found by its process (it ran, it said goodbye): don't wait on Prism
+                if stopping_since is None:
+                    stopping_since = time.time()
+                elif time.time() - stopping_since > linger:
+                    return
+
+    def _stop_game(self):
+        pid = self.pid or self.prism.game_pid(self.iid, self.game_dir, strict=self.shared_folder) \
+            or procs.running_in(self.game_dir)
+        if pid:
+            procs.stop_tree(pid)
 
     def stop(self):
         procs.stop_tree(self.process.pid)
