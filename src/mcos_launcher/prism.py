@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 
 from . import ini, paths, procs
@@ -324,6 +325,20 @@ class Prism:
         return "\n".join((useful or all_lines)[-lines:])
 
 
+def end_when_idle(pid, quiet=60, longest=3600):
+    """Ends a game process that closed its window but keeps running, once it hasn't written anything
+    to the disk for `quiet` seconds (a world or a replay being saved is never cut off)."""
+    last, since, start = procs.write_bytes(pid), time.time(), time.time()
+    while procs.alive(pid) and time.time() - start < longest:
+        time.sleep(5)
+        now = procs.write_bytes(pid)
+        if now != last:
+            last, since = now, time.time()
+        elif time.time() - since >= quiet:
+            procs.stop_tree(pid)
+            return
+
+
 class Launch:
     """A game being started by a hidden Prism."""
 
@@ -478,7 +493,11 @@ class Launch:
                 if stopping_since is None and self._said_stopping():
                     stopping_since = time.time()
                 elif stopping_since is not None and time.time() - stopping_since > linger:
-                    self._stop_game()
+                    # closed for the player; the Java may still be saving the world or a replay,
+                    # so it's only ended once it has stopped writing to the disk
+                    pid = self._game_process()
+                    if pid:
+                        threading.Thread(target=end_when_idle, args=(pid,), daemon=True).start()
                     return
                 continue
             if (seen and (gone := gone + 1) >= 2) or (not seen and self.process.poll() is not None):
@@ -490,11 +509,9 @@ class Launch:
                 elif time.time() - stopping_since > linger:
                     return
 
-    def _stop_game(self):
-        pid = self.pid or self.prism.game_pid(self.iid, self.game_dir, strict=self.shared_folder) \
+    def _game_process(self):
+        return self.pid or self.prism.game_pid(self.iid, self.game_dir, strict=self.shared_folder) \
             or procs.running_in(self.game_dir)
-        if pid:
-            procs.stop_tree(pid)
 
     def stop(self):
         procs.stop_tree(self.process.pid)
