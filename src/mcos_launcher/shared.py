@@ -183,12 +183,14 @@ def keybinds_in(pack):
 
 
 def fullscreen_by_default(pack):
-    """Minecraft starts fullscreen unless the player turned it off (F11) in this pack."""
+    """Minecraft always starts fullscreen (F11 still leaves it while playing). Its own options file
+    says "fullscreen:false" from the first start on, so the line is set every time."""
     options = os.path.join(pack.folder, "options.txt")
     lines = _read_lines(options) or []
-    if not any(l.startswith("fullscreen:") for l in lines):
+    out = [l for l in lines if not l.startswith("fullscreen:")] + ["fullscreen:true"]
+    if out != lines:
         os.makedirs(pack.folder, exist_ok=True)
-        _write_lines(options, lines + ["fullscreen:true"])
+        _write_lines(options, out)
 
 
 def keybinds_out(pack):
