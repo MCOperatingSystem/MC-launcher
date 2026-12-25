@@ -50,7 +50,7 @@ class SharedTest(helpers.TempHome):
         with open(os.path.join(b.folder, "options.txt")) as f:
             self.assertEqual(f.read(), "version:4700\nfov:0.5\n")
 
-    def test_fullscreen_unless_turned_off(self):
+    def test_always_starts_fullscreen(self):
         a = instances.create("A", "1.21.11")
         shared.fullscreen_by_default(a)
         path = os.path.join(a.folder, "options.txt")
@@ -60,7 +60,7 @@ class SharedTest(helpers.TempHome):
             f.write("fullscreen:false\n")
         shared.fullscreen_by_default(a)
         with open(path) as f:
-            self.assertEqual(f.read(), "fullscreen:false\n")
+            self.assertEqual(f.read(), "fullscreen:true\n")
 
     def test_resource_packs_and_shaders_are_shared(self):
         a = instances.create("A", "1.21.11", "fabric")

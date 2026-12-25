@@ -52,6 +52,18 @@ def zombie(pid):
         return True
 
 
+def write_bytes(pid):
+    """How much a process has written to the disk so far (None when it can't be read)."""
+    try:
+        with open(f"/proc/{pid}/io") as f:
+            for line in f:
+                if line.startswith("write_bytes:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def alive(pid):
     return pid > 0 and os.path.exists(f"/proc/{pid}") and not zombie(pid)
 

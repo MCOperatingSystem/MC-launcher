@@ -3,6 +3,7 @@
 
 import base64
 import os
+import signal
 import sys
 import time
 import traceback
@@ -12,7 +13,7 @@ from PyQt6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit, QSlider,
                              QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import __version__, content, instances, migrate, net, paths, shared, skins, updater, xscreen
+from .. import __version__, content, instances, migrate, net, paths, procs, shared, skins, updater, xscreen
 from ..prism import Prism
 from .account import AccountScreen
 from .common import STYLE, button, hbox, label, message, run_job
@@ -247,7 +248,7 @@ class Window(QWidget):
         self.home.delete_pack.connect(self.ask_delete)
         self.add.changed.connect(lambda: None)
         self.play_screen.done.connect(self.after_play)
-        self.play_screen.needs_signin.connect(lambda: None)
+        self.play_screen.started.connect(self.game_started)
         self.crash.play_again.connect(lambda: self.play(self.current_pack))
         self.crash.back.connect(lambda: self.open_pack(self.current_pack, replace=True))
         self.signin.finished.connect(self.signed_in)
@@ -294,9 +295,9 @@ class Window(QWidget):
     def go_home(self):
         self.go(self.home, remember=False)
 
-    def back(self):
+    def back(self, leaving_play=False):
         current = self.stack.currentWidget()
-        if current in (self.busy, self.play_screen):
+        if current is self.busy or (current is self.play_screen and not leaving_play):
             return
         if current is self.signin:
             self.signin.stop(False)
@@ -394,23 +395,38 @@ class Window(QWidget):
         self.go(self.play_screen)
         self.play_screen.play(pack, demo=demo)
 
+    def game_started(self, pack):
+        """The game's window is open: back to where the player pressed Play (it can start more)."""
+        if self.stack.currentWidget() is self.play_screen:
+            self.back(leaving_play=True)
+
     def after_play(self, result):
-        self.show_again()
+        pack = result.get("pack") or self.current_pack
         kind = result.get("result")
+        if kind == "ok":
+            # a game closed normally: the launcher stays where the player is, with fresh numbers
+            current = self.stack.currentWidget()
+            if current is self.home:
+                self.home.refresh()
+            elif current is self.pack and self.current_pack and self.current_pack.folder == pack.folder:
+                self.pack.show_pack(pack)
+            elif current is self.play_screen and result.get("starting"):
+                self.back(leaving_play=True)
+            return
+        if kind == "cancelled":
+            if self.stack.currentWidget() is self.play_screen and result.get("starting"):
+                self.back(leaving_play=True)
+            return
+        self.current_pack = pack
+        self.show_again()
         if kind == "signin":
-            self.no_account.show_for(self.current_pack)
+            self.no_account.show_for(pack)
             self.go(self.no_account)
-        elif kind in ("crashed", "failed", "stuck") and (result.get("problems") or kind != "crashed"):
-            self.crash.show_result(self.current_pack, result)
+        elif kind in ("crashed", "failed", "stuck"):
+            self.crash.show_result(pack, result)
             self.go(self.crash, remember=False)
-        elif kind == "crashed":
-            self.crash.show_result(self.current_pack, result)
-            self.go(self.crash, remember=False)
-        elif kind == "running":
-            self.open_pack(self.current_pack, replace=True)
-            self.pack.detail.setText("Minecraft is still running for this pack.")
         elif kind == "error":
-            self.open_pack(self.current_pack, replace=True)
+            self.open_pack(pack, replace=True)
             self.pack.detail.setText(result.get("detail", ""))
         else:
             self.go_home()
@@ -493,11 +509,32 @@ class Window(QWidget):
         self.go(self.settings)
 
     def closeEvent(self, e):
-        if self.stack.currentWidget() is self.signin:
-            self.signin.stop(False)
-        xscreen.shared().stop()
+        """Closing the launcher ends it for sure: its helpers are stopped, then it kills itself (a
+        background job must never keep it running). A Minecraft that's still open keeps running."""
+        try:
+            if self.stack.currentWidget() is self.signin:
+                self.signin.stop(False)
+            shut_down_helpers()
+        except Exception:
+            pass
         super().closeEvent(e)
-        QApplication.instance().quit()
+        os.kill(os.getpid(), signal.SIGKILL)
+
+
+def shut_down_helpers():
+    """The launcher's own processes: the sign-in page, hidden Prisms and their virtual screen. Left
+    alone while a game runs (its Prism is on that screen)."""
+    for pid in procs.descendants(os.getpid()):
+        if not procs.is_game(pid):
+            procs.stop_tree(pid, wait=1.0)
+    playing = any(procs.is_game(p) and "org.prismlauncher.EntryPoint" in " ".join(procs.cmdline(p))
+                  for p in procs.all_pids() if not procs.zombie(p))
+    if playing:
+        return
+    prism = Prism.find()
+    if prism:
+        prism.stop_hidden(keep_games=True)
+    xscreen.shared().stop()
 
 
 def startup():

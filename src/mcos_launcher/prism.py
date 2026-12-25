@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 
 from . import ini, paths, procs
@@ -28,6 +29,7 @@ LOADER_UIDS = {
 # lines Minecraft logs once its window is up / at the title screen / when it crashed
 WINDOW_OPEN = re.compile(r"Backend library: LWJGL|Sound engine started|OpenAL initialized|"
                          r"Created: \d+x\d+x\d+ minecraft:textures/atlas/")
+STOPPING = re.compile(r"\]: Stopping!\s*$", re.M)
 CRASHED = re.compile(r"---- Minecraft Crash Report ----|#@!@# Game crashed!|Game crashed! Crash report saved to|"
                      r"net\.fabricmc\.loader\.impl\.FormattedException|Incompatible mods found!|"
                      r"Mixin apply for mod .* failed|Missing or unsupported mandatory dependencies")
@@ -286,9 +288,11 @@ class Prism:
                 continue
             procs.stop_tree(pid)
 
-    def game_pid(self, iid, game_dir):
+    def game_pid(self, iid, game_dir, strict=False):
+        """The game Prism runs for instance iid. strict: only by the instance id (when another copy of
+        the same pack may be running from the same folder)."""
         try:
-            real = os.path.realpath(game_dir)
+            real = None if strict else os.path.realpath(game_dir)
         except OSError:
             real = None
         marker = f"/instances/{iid}/"
@@ -299,6 +303,16 @@ class Prism:
             if marker in args or (real and procs.cwd(pid) == real):
                 return pid
         return None
+
+    def free_instance_id(self, game_dir):
+        """Prism runs an instance once at a time: a pack that's already running starts again as
+        another Prism instance (same game folder)."""
+        base = self.instance_id(game_dir)
+        for n in range(1, 10):
+            iid = base if n == 1 else f"{base}-{n}"
+            if self.game_pid(iid, game_dir, strict=True) is None:
+                return iid
+        return base
 
     def log_tail(self, lines=15):
         try:
@@ -311,15 +325,32 @@ class Prism:
         return "\n".join((useful or all_lines)[-lines:])
 
 
+def end_when_idle(pid, quiet=60, longest=3600):
+    """Ends a game process that closed its window but keeps running, once it hasn't written anything
+    to the disk for `quiet` seconds (a world or a replay being saved is never cut off)."""
+    last, since, start = procs.write_bytes(pid), time.time(), time.time()
+    while procs.alive(pid) and time.time() - start < longest:
+        time.sleep(5)
+        now = procs.write_bytes(pid)
+        if now != last:
+            last, since = now, time.time()
+        elif time.time() - since >= quiet:
+            procs.stop_tree(pid)
+            return
+
+
 class Launch:
     """A game being started by a hidden Prism."""
 
     STALL = 60  # seconds without download or log progress: Prism waits on a question
 
-    def __init__(self, prism, iid, game_dir, args, screen):
+    def __init__(self, prism, iid, game_dir, args, screen, shared_folder=False):
         self.prism = prism
         self.iid = iid
         self.game_dir = game_dir
+        # another copy of this pack runs from the same folder: its log says nothing about this one
+        self.shared_folder = shared_folder
+        self.pid = None
         self.args = args
         self.screen = screen
         self.started = time.time()
@@ -328,6 +359,9 @@ class Launch:
         self.retried = False
 
     def _game_running(self):
+        if self.shared_folder:
+            self.pid = self.prism.game_pid(self.iid, self.game_dir, strict=True)
+            return self.pid is not None
         latest = os.path.join(self.game_dir, "logs", "latest.log")
         try:
             if os.path.getmtime(latest) >= self.started:
@@ -402,6 +436,11 @@ class Launch:
                 return "stuck"
 
     def wait_for_window(self, timeout=180):
+        if self.pid is None:
+            self.pid = self.prism.game_pid(self.iid, self.game_dir, strict=True)
+        if self.shared_folder:
+            time.sleep(20)  # the log is the other copy's too: give the window a moment
+            return
         latest = os.path.join(self.game_dir, "logs", "latest.log")
         until = time.time() + timeout
         while time.time() < until:
@@ -417,25 +456,66 @@ class Launch:
             time.sleep(0.5)
 
     def _game_alive(self):
+        if self.pid:
+            return procs.alive(self.pid)
+        if self.shared_folder:
+            return self.prism.game_pid(self.iid, self.game_dir, strict=True) is not None
         return (procs.running_in(self.game_dir) is not None
                 or self.prism.game_pid(self.iid, self.game_dir) is not None)
 
-    def wait_for_exit(self):
+    def _said_stopping(self):
+        """Minecraft wrote "Stopping!" (its window closed) in this game's own log."""
+        if self.shared_folder:
+            return False  # the log is shared with another copy of the pack
+        latest = os.path.join(self.game_dir, "logs", "latest.log")
+        try:
+            if os.path.getmtime(latest) < self.started:
+                return False
+            with open(latest, "rb") as f:
+                f.seek(max(0, os.path.getsize(latest) - 65536))
+                tail = f.read().decode("utf-8", "replace")
+        except OSError:
+            return False
+        return STOPPING.search(tail) is not None
+
+    def wait_for_exit(self, linger=20):
+        """Returns when the game has ended. A game whose window closed but whose Java keeps running
+        (a mod's thread that never stops) is stopped after `linger` seconds."""
         seen = False
         gone = 0
+        stopping_since = None
         while True:
             time.sleep(2)
             running = self._game_alive()
             seen |= running
             if running:
                 gone = 0
+                if stopping_since is None and self._said_stopping():
+                    stopping_since = time.time()
+                elif stopping_since is not None and time.time() - stopping_since > linger:
+                    # closed for the player; the Java may still be saving the world or a replay,
+                    # so it's only ended once it has stopped writing to the disk
+                    pid = self._game_process()
+                    if pid:
+                        threading.Thread(target=end_when_idle, args=(pid,), daemon=True).start()
+                    return
                 continue
             if (seen and (gone := gone + 1) >= 2) or (not seen and self.process.poll() is not None):
                 return
+            if not seen and self._said_stopping():
+                # the game was never found by its process (it ran, it said goodbye): don't wait on Prism
+                if stopping_since is None:
+                    stopping_since = time.time()
+                elif time.time() - stopping_since > linger:
+                    return
+
+    def _game_process(self):
+        return self.pid or self.prism.game_pid(self.iid, self.game_dir, strict=self.shared_folder) \
+            or procs.running_in(self.game_dir)
 
     def stop(self):
         procs.stop_tree(self.process.pid)
-        pid = self.prism.game_pid(self.iid, self.game_dir)
+        pid = self.pid or self.prism.game_pid(self.iid, self.game_dir, strict=self.shared_folder)
         if pid:
             procs.stop_tree(pid)
         self.prism.stop_hidden(keep_games=False)
