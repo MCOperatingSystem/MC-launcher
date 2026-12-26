@@ -23,6 +23,14 @@ Every merge to `main` publishes a [release](https://github.com/MCOperatingSystem
 | `mcos-launcher-*.pkg.tar.zst` | Arch (needs `prismlauncher`) |
 | `MCOS-Launcher-*-x86_64.AppImage` | any distro |
 | `MCOS-Launcher-*-aarch64.AppImage` | any distro on an ARM computer |
+| `mcos-launcher-*.apk` | Android 10 and later (updates come through the MCOS Updater) |
+
+## On phones
+
+`phone/` is the Android app: the same packs, mods and crash help with screens made for phones, on top of
+[Amethyst](https://github.com/AngelAuraMC/Amethyst-Android) (LGPL-3.0), which runs Minecraft: Java Edition there.
+`phone/android/prepare.py` puts them together. Try the screens on a computer with the MCOS Store's phone kit:
+`python3 ../MCOS-store/phone-kit/dev.py phone`.
 
 ## Run from the code
 

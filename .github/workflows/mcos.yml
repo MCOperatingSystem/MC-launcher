@@ -3,6 +3,7 @@
 #   .rpm (Fedora, MC OS), .deb (Debian/Ubuntu)  Prism Launcher's official build inside
 #   .pkg.tar.zst (Arch)                         uses Arch's own prismlauncher package
 #   .AppImage (any distro)                      Python, Qt, Prism and Java inside (added after the release)
+#   .apk (Android)                              Amethyst (runs the game on phones) with the launcher's own screens (phone/)
 # Each for Intel/AMD (x86_64, amd64) and ARM (aarch64, arm64) computers; the Arch package fits both.
 name: MC OS build
 
@@ -207,8 +208,85 @@ jobs:
           su builder -c "MCOS_SYSTEM=${{ matrix.system }} MCOS_VERSION=9.9.9 MCOS_OUT=/tmp/mcos-out ./$build"
           ls -l /tmp/mcos-out
 
+  # The phone app: Amethyst at a fixed commit, made into the launcher by phone/android/prepare.py
+  android:
+    needs: test
+    # (a branch with a pull request is built once, for the pull request)
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: launcher}
+      - uses: actions/checkout@v4
+        with: {repository: Kinggregv2/MCOS-store, ref: main, path: store}
+      - uses: actions/checkout@v4
+        with:
+          repository: AngelAuraMC/Amethyst-Android
+          ref: 9423d6054115767b56de7ed0b83ed18fc1eba3c2
+          submodules: recursive
+          path: amethyst
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          # (its helpers for old versions of the game are built with Java 8; the last one runs the build)
+          java-version: |
+            8
+            21
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.13'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '9.6.1', validate-wrappers: false}
+      - name: Build the app
+        env:
+          CURSEFORGE_API_KEY: ''
+        run: |
+          (cd amethyst && ./scripts/languagelist_updater.sh)
+          python3 launcher/phone/android/prepare.py amethyst store/phone-kit "${{ needs.test.outputs.version }}"
+          gradle -p amethyst :app_pojavlauncher:assembleRelease --console=plain
+          mkdir out
+          apk=out/mcos-launcher-${{ needs.test.outputs.version }}.apk
+          cp amethyst/app_pojavlauncher/build/outputs/apk/release/app_pojavlauncher-release.apk "$apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)" verify --print-certs "$apk"
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcos-launcher-android
+          path: out/*.apk
+
+  # makes a pack on an emulated phone and plays it up to Minecraft's title screen
+  android-test:
+    name: Phone app on Android ${{ matrix.api }} ${{ matrix.try }}
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 35]
+        try: [plain, patched]
+    env:
+      TRY: ${{ matrix.try }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: mcos-launcher-android
+          path: out
+      - uses: Kinggregv2/MCOS-store/phone-kit/test@main
+        with:
+          api: ${{ matrix.api }}
+          # (one with OpenGL ES 3.1, one with 3.0)
+          gpu: ${{ matrix.api == 30 && 'swangle_indirect' || 'swiftshader_indirect' }}
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'pull_request'
+        with:
+          name: phone-screens-${{ matrix.api }}-${{ matrix.try }}
+          path: screens
+          if-no-files-found: ignore
+
   release:
-    needs: [test, packages, arch, install]
+    needs: [test, packages, arch, install, android, android-test]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:

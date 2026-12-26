@@ -83,6 +83,9 @@ def install_modrinth(pack, project_id, kind="mods", status=_noop, title=None, ve
             try:
                 added += install_modrinth(pack, dep, "mods", status, _seen=seen)
             except InstallError as e:
+                # one file for several loaders lists what each of them needs; the other loaders' don't matter
+                if not set(modrinth.project(dep).get("loaders") or loaders) & set(loaders):
+                    continue
                 raise InstallError(f"{name} needs another mod that can't be put in: {e}") from None
     return added
 

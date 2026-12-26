@@ -1,0 +1,7 @@
+{
+  "id": "org.mcos.launcher",
+  "name": "MCOS Launcher",
+  "apk": "mcos-launcher",
+  "python": ["../src/mcos_launcher"],
+  "data": {"../data": "launcher"}
+}
