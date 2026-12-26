@@ -7,6 +7,7 @@ import sys
 APP = os.path.dirname(os.path.abspath(__file__))
 # data/ next to src/ when run from the code, /usr/share/mcos-launcher when installed
 DATA = next((d for d in (os.environ.get("MCOS_LAUNCHER_DATA"),
+                         os.path.join(getattr(sys, "_MEIPASS", APP), "data"),  # Windows and Mac
                          os.path.join(os.path.dirname(os.path.dirname(APP)), "data"),
                          os.path.join(APP, "..", "..", "..", "share", "mcos-launcher"),
                          "/usr/share/mcos-launcher")

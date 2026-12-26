@@ -2,13 +2,12 @@
 """One pack: Play, its mods / resource packs / shaders, adding more, and its settings."""
 
 import os
-import subprocess
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
                              QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import content, crash, curseforge, instances, mcos_mods, modrinth, net, updater, versions
+from .. import content, crash, curseforge, instances, mcos_mods, modrinth, net, osdep, updater, versions
 from .common import (Row, button, hbox, images, label, letter_picture, message, nice_count, rounded, run_job,
                      search_box)
 from .home import pack_picture
@@ -17,8 +16,7 @@ KIND_NAMES = {"mods": "Mods", "resourcepack": "Resource packs", "shaderpack": "S
 
 
 def open_folder(path):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("MCOS_")}
-    subprocess.Popen(["xdg-open", path], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    osdep.open_thing(path)
 
 
 class PackScreen(QWidget):

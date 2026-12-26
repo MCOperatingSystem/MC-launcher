@@ -8,7 +8,6 @@ in if the game reaches the title screen (and the last world) without crashing. T
 wait in minecraft-updater/pending/ until the pack isn't being played and the launcher is closed."""
 
 import datetime
-import fcntl
 import os
 import re
 import shutil
@@ -16,7 +15,7 @@ import subprocess
 import sys
 import time
 
-from . import content, instances, keybinds, modrinth, net, paths, procs, versions
+from . import content, instances, keybinds, modrinth, net, osdep, paths, procs, versions
 from .prism import CRASHED, Prism
 
 MAX_NEWER = 8
@@ -41,7 +40,7 @@ def loaders_for(kind, loader):
 
 def launcher_open():
     pid = net.read_json(os.path.join(paths.root(), "launcher.pid"), {}).get("pid")
-    return bool(pid) and procs.alive(int(pid)) and "mcos" in " ".join(procs.cmdline(int(pid)))
+    return bool(pid) and procs.alive(int(pid)) and "mcos" in " ".join(procs.cmdline(int(pid))).lower()
 
 
 class Updater:
@@ -157,7 +156,7 @@ class Updater:
     def check(self):
         lock = open(os.path.join(self.home, "lock"), "w")
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            osdep.lock(lock)
         except OSError:
             self.out("The Minecraft updater is already running")
             return 0
@@ -282,7 +281,7 @@ class Updater:
         if not locked:
             lock = open(os.path.join(self.home, "lock"), "w")
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                osdep.lock(lock)
             except OSError:
                 return  # a check is running; it puts them in itself
         for name in os.listdir(root):
@@ -418,8 +417,8 @@ class SmokeTest:
             return "not tested", "Prism Launcher isn't installed"
         if not self.prism.is_set_up():
             return "not tested", "nobody has signed in to Prism Launcher yet (Microsoft account)"
-        xvfb_run = shutil.which("xvfb-run")
-        if not xvfb_run:
+        xvfb_run = shutil.which("xvfb-run") if osdep.LINUX else None
+        if osdep.LINUX and not xvfb_run:
             return "not tested", "xvfb-run isn't installed"
         iid = "mcos-test"
         try:
@@ -439,20 +438,28 @@ class SmokeTest:
         for k in list(env):
             if k.startswith("MCOS_REAL_") or k == "WAYLAND_DISPLAY":
                 env.pop(k)
-        env.update(QT_QPA_PLATFORM="offscreen", LIBGL_ALWAYS_SOFTWARE="1", __GLX_VENDOR_LIBRARY_NAME="mesa",
-                   SDL_AUDIODRIVER="dummy")
+        if not osdep.LINUX:  # there the test game opens its window on the player's screen
+            env = self.prism.environment()
+        else:
+            env.update(QT_QPA_PLATFORM="offscreen", LIBGL_ALWAYS_SOFTWARE="1",
+                       __GLX_VENDOR_LIBRARY_NAME="mesa", SDL_AUDIODRIVER="dummy")
         with open(os.path.join(self.root, "prism-output.log"), "wb") as out:
-            proc = subprocess.Popen([xvfb_run, "-a", "-s", "-screen 0 1280x720x24 -nolisten tcp"] + args,
+            screen = [xvfb_run, "-a", "-s", "-screen 0 1280x720x24 -nolisten tcp"] if xvfb_run else []
+            proc = subprocess.Popen(screen + args,
                                     env=env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             return self.watch(proc, spec["game_dir"], world is not None)
         finally:
+            if not osdep.LINUX:
+                procs.stop_tree(proc.pid)
             try:
-                os.killpg(proc.pid, 15)
+                if osdep.LINUX:
+                    os.killpg(proc.pid, 15)
                 proc.wait(10)
             except (OSError, subprocess.TimeoutExpired):
                 try:
-                    os.killpg(proc.pid, 9)
+                    if osdep.LINUX:
+                        os.killpg(proc.pid, 9)
                 except OSError:
                     pass
 
@@ -465,10 +472,10 @@ class SmokeTest:
             target = os.path.join(self.prism.data_dir, name)
             link = os.path.join(self.root, name)
             os.makedirs(target, exist_ok=True)
-            if os.path.islink(link) or not os.path.exists(link):
-                if os.path.islink(link):
+            if osdep.is_link(link) or not os.path.exists(link):
+                if osdep.is_link(link):
                     os.unlink(link)
-                os.symlink(target, link)
+                osdep.link(target, link)
         shutil.copy2(os.path.join(self.prism.data_dir, "accounts.json"), os.path.join(self.root, "accounts.json"))
         from . import ini
         lines = ini.read_lines(self.prism.cfg)
@@ -548,6 +555,8 @@ class SmokeTest:
 
 def write_scripts():
     """The scripts MC OS's updater service and MC-OS Update run (they point at this launcher)."""
+    if not osdep.LINUX:
+        return
     entry = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0].endswith("mcos-launcher") else "mcos-launcher"
     entry = shutil.which("mcos-launcher") or entry
     q = "'" + entry.replace("'", "'\\''") + "'"

@@ -11,7 +11,7 @@ import time
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QProgressBar, QScrollArea, QStackedWidget, QVBoxLayout, QWidget
 
-from .. import content, crash, net, paths, procs, shared, xscreen
+from .. import content, crash, net, osdep, paths, procs, shared, winscreen, xscreen
 from ..prism import Launch, Prism
 from .common import button, hbox, label, message
 from .stream import StreamView
@@ -115,7 +115,9 @@ class PlayScreen(QWidget):
         self.cancel_button.setEnabled(False)
 
     def on_question(self, show):
-        if show:
+        if show and not osdep.LINUX:
+            self.status.setText("Prism Launcher needs an answer. Answer it in its own window.")
+        elif show:
             self.status.setText("Prism Launcher needs an answer. Answer it in the window below.")
             self.stack.setCurrentWidget(self.stream)
             self.stream.start()
@@ -170,6 +172,8 @@ class PlayScreen(QWidget):
                 screen = self.screen
             except OSError:
                 screen = None
+        elif demo and winscreen.PrismWindows.available():
+            screen = winscreen.PrismWindows()  # it asks a few things before the demo
         prism.stop_hidden()
         b.status.emit("Checking the pack…")
         try:
@@ -194,7 +198,7 @@ class PlayScreen(QWidget):
         spec = pack.spec()
         if account:
             spec["account"] = account["id"]
-        if screen is not None:
+        if screen is not None and osdep.LINUX:
             spec["wrapper"] = paths.libexec("game-env")
         prism.write_instance(spec, iid)
         args = ["--launch", iid]
@@ -220,6 +224,11 @@ class PlayScreen(QWidget):
             b.question.emit(False)
 
         outcome = launch.wait_for_game(status=b.status.emit, question=question, cancelled=cancel_flag.is_set)
+        if outcome == "stuck" and screen is None and winscreen.PrismWindows.available():
+            # Prism waits on a question nobody sees, like a sign-in that ran out: again, with its window open
+            screen = winscreen.PrismWindows()
+            launch = Launch(prism, iid, pack.folder, args, screen, shared_folder=again)
+            outcome = launch.wait_for_game(status=b.status.emit, question=question, cancelled=cancel_flag.is_set)
         if outcome == "cancelled":
             return {"result": "cancelled"}
         if outcome in ("failed", "stuck"):
@@ -365,7 +374,8 @@ class CrashScreen(QWidget):
         head = label("Looking for the broken mod")
         head.setStyleSheet("font-size: 21px; font-weight: 700; background: transparent;")
         bl.addWidget(head)
-        bl.addWidget(label("The pack starts in the background with half of its mods, then half of the half "
+        bl.addWidget(label(("The pack starts in the background with" if osdep.LINUX else
+                            "Minecraft opens and closes by itself, with") + " half of its mods, then half of the half "
                            "that crashed, and so on. Mods always start with the mods they need. Each start can "
                            "take a few minutes.", "dim"))
         bar = QProgressBar()

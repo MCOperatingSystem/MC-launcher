@@ -3,6 +3,7 @@
 #   .rpm (Fedora, MC OS), .deb (Debian/Ubuntu)  Prism Launcher's official build inside
 #   .pkg.tar.zst (Arch)                         uses Arch's own prismlauncher package
 #   .AppImage (any distro)                      Python, Qt, Prism and Java inside (added after the release)
+#   windows-setup.exe, mac-*-untested.dmg       Python, Qt and Prism inside
 # Each for Intel/AMD (x86_64, amd64) and ARM (aarch64, arm64) computers; the Arch package fits both.
 name: MC OS build
 
@@ -207,8 +208,97 @@ jobs:
           su builder -c "MCOS_SYSTEM=${{ matrix.system }} MCOS_VERSION=9.9.9 MCOS_OUT=/tmp/mcos-out ./$build"
           ls -l /tmp/mcos-out
 
+  # MCOS Launcher for Windows 10/11, for Intel and AMD and for ARM, with Prism Launcher inside
+  windows:
+    needs: test
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x64, runner: windows-latest}
+          - {arch: arm64, runner: windows-11-arm}
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Test on Windows
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --disable-pip-version-check -q PyQt6 psutil
+          $env:QT_QPA_PLATFORM = "offscreen"
+          python -m unittest discover -s tests -v
+      - name: Build the installer
+        shell: pwsh
+        env:
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python packaging/prepare.py ${{ needs.test.outputs.version }}
+          python packaging/fetch-prism.py
+          packaging/windows/build.ps1 -Version ${{ needs.test.outputs.version }}
+      - name: Install it, start Minecraft, open it, remove it
+        shell: pwsh
+        run: |
+          # the test's made-up account must look offline, not refused by Microsoft
+          Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`n127.0.0.1 login.microsoftonline.com"
+          packaging/windows/try.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcos-launcher-windows-${{ matrix.arch }}
+          path: out/*.exe
+
+  # The Mac version. Nobody tests it on a real Mac, and its file name, first start and the release say so.
+  mac:
+    needs: test
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {chip: apple-silicon, runner: macos-15}
+          - {chip: intel, runner: macos-15-intel}
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Test on Mac
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pip install --disable-pip-version-check -q PyQt6 psutil
+          python -m unittest discover -s tests -v
+      - name: Prism Launcher
+        env:
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: |
+          python packaging/prepare.py ${{ needs.test.outputs.version }}
+          python packaging/fetch-prism.py
+          echo "127.0.0.1 login.microsoftonline.com" | sudo tee -a /etc/hosts
+          ditto -x -k prism/prism-mac.zip "$RUNNER_TEMP/prism"
+          MCOS_PRISM_COMMAND="$RUNNER_TEMP/prism/Prism Launcher.app/Contents/MacOS/prismlauncher" python tests/e2e_prism.py
+      - uses: Kinggregv2/MCOS-store/mac-kit@main
+        with:
+          name: MCOS Launcher
+          slug: mcos-launcher
+          version: ${{ needs.test.outputs.version }}
+          pip: PyQt6 psutil
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcos-launcher-mac-${{ matrix.chip }}
+          path: out/*.dmg
+
   release:
-    needs: [test, packages, arch, install]
+    needs: [test, packages, arch, install, windows, mac]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -221,13 +311,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          NOTE: "**Mac:** the Mac version (.dmg) is not tested. Nobody has tried it on a real Mac, so parts of it may not work."
         run: |
           ls -l out
           tag=v${{ needs.test.outputs.version }}
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" out/* --clobber
           else
-            gh release create "$tag" out/* --target "$GITHUB_SHA" --title "MC OS Launcher ${tag#v}" --generate-notes
+            gh release create "$tag" out/* --target "$GITHUB_SHA" --title "MC OS Launcher ${tag#v}" --notes "$NOTE" --generate-notes
           fi
 
   # slower (downloads Python, Qt and Java), so it's added to the release afterwards

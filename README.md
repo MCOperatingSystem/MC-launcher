@@ -23,6 +23,14 @@ Every merge to `main` publishes a [release](https://github.com/MCOperatingSystem
 | `mcos-launcher-*.pkg.tar.zst` | Arch (needs `prismlauncher`) |
 | `MCOS-Launcher-*-x86_64.AppImage` | any distro |
 | `MCOS-Launcher-*-aarch64.AppImage` | any distro on an ARM computer |
+| `mcos-launcher-*-windows-setup.exe` | Windows 10 and 11 |
+| `mcos-launcher-*-windows-arm64-setup.exe` | Windows 11 on an ARM computer (like a Snapdragon laptop) |
+| `mcos-launcher-*-mac-apple-silicon-untested.dmg` | Mac, not tested |
+| `mcos-launcher-*-mac-intel-untested.dmg` | Intel Mac, not tested |
+
+**The Mac version is not tested:** nobody has tried it on a real Mac, so parts of it may not work. The first time, allow it in System Settings > Privacy & Security.
+
+On Windows and Mac, signing in opens Prism Launcher and Microsoft's page in your browser, once. After that Prism stays hidden there too.
 
 ## Run from the code
 

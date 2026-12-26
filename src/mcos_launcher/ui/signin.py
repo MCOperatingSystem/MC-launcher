@@ -13,7 +13,7 @@ import time
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QStackedWidget, QVBoxLayout, QWidget
 
-from .. import paths, procs, xscreen
+from .. import osdep, paths, procs, winscreen, xscreen
 from ..prism import Prism
 from .common import button, hbox, label
 from .stream import StreamView
@@ -41,7 +41,7 @@ class SignInScreen(QWidget):
         self.urls_seen = 0
         self.auto_since = None
         self.auto_pressed = {}
-        self.screen = xscreen.shared()
+        self.screen = xscreen.shared() if osdep.LINUX else winscreen.PrismWindows()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(60, 30, 60, 30)
         lay.setSpacing(14)
@@ -96,6 +96,19 @@ class SignInScreen(QWidget):
         self.back_to_prism.hide()
         self.waiting.setText("Opening Microsoft's sign-in page…")
         self.auto_reset()
+        if not osdep.LINUX:
+            # Microsoft's page opens in the computer's browser, which sends the answer back to Prism
+            self.help.setText("This is only needed once.")
+            self.waiting.setText(
+                "Prism Launcher opens: it signs in for this launcher.\nThen sign in on Microsoft's page in your browser. "
+                "This screen carries on by itself when you're done." if osdep.WINDOWS else
+                "Prism Launcher opened: it signs in for this launcher.\nPress “Add Microsoft” there, then "
+                "“Sign in with Microsoft”, and sign in on the page in your browser.\n"
+                "This screen carries on by itself when you're done.")
+            self.proc = self.prism.start_hidden([], self.screen)
+            self.stack.setCurrentWidget(self.waiting)
+            self.timer.start()
+            return
         if screen is None:
             # no virtual screen: Prism's own window opens, just this once
             self.help.setText("Prism Launcher's sign-in window opened. Sign in there, then come back.")
@@ -120,10 +133,14 @@ class SignInScreen(QWidget):
     def auto_signin(self):
         """Presses “Add Microsoft account”, then “Sign in with Microsoft” in Prism's hidden windows
         (both have the keyboard focus when they open), so Microsoft's page opens by itself."""
-        if self.auto_since is None or not self.screen.running():
+        if self.auto_since is None or osdep.MAC or not self.screen.running():
             return
         if time.monotonic() - self.auto_since > 30:
             self.auto_since = None  # didn't work: the player does it in Prism's window
+            if not osdep.LINUX:
+                self.waiting.setText("Sign in with the Prism Launcher window that opened: press “Add Microsoft”, then "
+                                     "“Sign in with Microsoft”.\nThis screen carries on by itself when you're done.")
+                return
             self.show_stream()
             return
         windows = self.screen.windows()
@@ -145,6 +162,8 @@ class SignInScreen(QWidget):
 
     def show_stream(self):
         self.auto_since = None
+        if not osdep.LINUX:
+            return
         self.own_browser.setVisible(bool(self.page_url))
         if self.stack.currentWidget() is not self.stream:
             self.help.setText("Answer Prism Launcher's question in the window below.")
