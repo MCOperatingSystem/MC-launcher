@@ -4,7 +4,8 @@
 Each launcher pack gets a Prism instance named "mcos-FOLDER" whose minecraft/ folder links to the
 pack's folder, so mods are never copied. Prism never shows up on the real screen: it runs on a
 virtual screen (xscreen) and the launcher shows Prism's windows inside its own window when Prism
-has something to show (sign-in, a question). Without Xvfb it runs with Qt's offscreen platform."""
+has something to show (sign-in, a question). Without Xvfb it runs with Qt's offscreen platform.
+On Windows and Mac it always does, except for the sign-in, which its own window does there."""
 
 import json
 import os
@@ -14,7 +15,7 @@ import subprocess
 import threading
 import time
 
-from . import ini, paths, procs
+from . import ini, osdep, paths, procs
 
 FLATPAK_ID = "org.prismlauncher.PrismLauncher"
 HIDDEN_MARK = "MCOS_HIDDEN_PRISM=1"
@@ -51,6 +52,10 @@ class Prism:
     def find(cls):
         """The Prism Launcher to use, or None if there's none."""
         override = os.environ.get("MCOS_PRISM_COMMAND")
+        if not osdep.LINUX:
+            program = override or osdep.prism_program()
+            data = os.path.join(osdep.app_data(), "PrismLauncher")
+            return cls([program, "--dir", data], data) if os.path.isfile(program) else None
         candidates = [override] if override else []
         candidates += [shutil.which("prismlauncher"), "/usr/lib/mcos-launcher/prism/bin/prismlauncher"]
         for c in candidates:
@@ -206,14 +211,14 @@ class Prism:
         ini.update(cfg, "General", values)
         link = os.path.join(folder, "minecraft")
         target = os.path.abspath(spec["game_dir"])
-        if os.path.islink(link):
-            if os.readlink(link) != target:
+        if osdep.is_link(link):
+            if not osdep.links_to(link, target):
                 os.unlink(link)
-                os.symlink(target, link)
+                osdep.link(target, link)
         elif os.path.exists(link):
             raise PrismError(f"{link} is a real folder, not MC OS's link to the pack; leaving it alone")
         else:
-            os.symlink(target, link)
+            osdep.link(target, link)
         if self.flatpak:
             subprocess.run(["flatpak", "override", "--user", f"--filesystem={target}", FLATPAK_ID],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -223,7 +228,7 @@ class Prism:
         folder = os.path.join(self.instances_dir(), self.instance_id(game_dir))
         if os.path.isdir(folder):
             link = os.path.join(folder, "minecraft")
-            if os.path.islink(link):
+            if osdep.is_link(link):
                 os.unlink(link)  # never follow it: that's the player's pack
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -232,6 +237,12 @@ class Prism:
     def environment(self, screen=None, url_file=None):
         env = dict(os.environ)
         env["MCOS_HIDDEN_PRISM"] = "1"
+        if not osdep.LINUX:
+            for name in [n for n in env if n.startswith(("QT_", "QML", "_PYI", "DYLD_"))]:
+                env.pop(name)  # this program's own Qt, not Prism's
+            if screen is None:
+                env["QT_QPA_PLATFORM"] = "offscreen"
+            return env
         # the game itself goes back to the real screen (libexec/game-env)
         for name in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM", "PATH"):
             env["MCOS_REAL_" + name] = os.environ.get(name, "")
@@ -279,8 +290,10 @@ class Prism:
         """Stops Prisms this launcher started out of sight (Prism runs once per data folder: a
         leftover one would be handed the next launch)."""
         for pid in procs.all_pids():
-            args = " ".join(procs.cmdline(pid)).lower()
-            if "prismlauncher" not in args or "--dir" in args:
+            command = procs.cmdline(pid)
+            args = " ".join(command).lower()
+            folders = [v for k, v in zip(command, command[1:]) if k == "--dir"]
+            if "prismlauncher" not in args or any(f != self.data_dir for f in folders):
                 continue  # --dir: the Minecraft updater's test runs, which stop themselves
             if HIDDEN_MARK not in procs.environ(pid):
                 continue
@@ -297,10 +310,10 @@ class Prism:
             real = None
         marker = f"/instances/{iid}/"
         for pid in procs.all_pids():
-            args = " ".join(procs.cmdline(pid))
+            args = " ".join(procs.cmdline(pid)).replace("\\", "/")
             if "org.prismlauncher.EntryPoint" not in args or procs.zombie(pid):
                 continue
-            if marker in args or (real and procs.cwd(pid) == real):
+            if marker in args or (real and osdep.same_path(procs.cwd(pid) or os.sep, real)):
                 return pid
         return None
 

@@ -2,7 +2,7 @@ import os
 import unittest
 
 import helpers  # noqa: F401
-from mcos_launcher import instances, shared
+from mcos_launcher import instances, osdep, shared
 
 
 class SharedTest(helpers.TempHome):
@@ -15,7 +15,7 @@ class SharedTest(helpers.TempHome):
         target = os.path.join(self.tmp, "pics")
         for p in (a, b):
             shared.link_folder(p.folder, "screenshots", target)
-        self.assertTrue(os.path.islink(os.path.join(a.folder, "screenshots")))
+        self.assertTrue(osdep.is_link(os.path.join(a.folder, "screenshots")))
         self.assertTrue(os.path.isfile(os.path.join(b.folder, "screenshots", "shot.png")))
         shared.link_folder(a.folder, "screenshots", target)  # again: nothing changes
         self.assertEqual(os.listdir(target), ["shot.png"])

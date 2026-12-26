@@ -7,12 +7,14 @@ import re
 import shutil
 import subprocess
 
-from . import instances, paths
+from . import instances, osdep, paths
 
 KEYBIND_FILES = ("keybindprofiles.json", "multikeybinds.json")  # Keybind Profiles, Multi Keybinds
 
 
 def pictures_dir():
+    if not osdep.LINUX:
+        return osdep.pictures_dir()
     try:
         out = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True, timeout=5).stdout.strip()
     except (OSError, subprocess.SubprocessError):
@@ -40,7 +42,7 @@ def _merge_into(src, dest):
     for name in os.listdir(src):
         s = os.path.join(src, name)
         d = os.path.join(dest, name)
-        if os.path.isdir(s) and os.path.isdir(d) and not os.path.islink(d):
+        if os.path.isdir(s) and os.path.isdir(d) and not osdep.is_link(d):
             _merge_into(s, d)
             shutil.rmtree(s, ignore_errors=True)
             continue
@@ -56,8 +58,8 @@ def link_folder(pack_folder, name, target):
     """Makes pack_folder/name the shared folder `target`; what was in the pack's own folder moves there."""
     os.makedirs(target, exist_ok=True)
     path = os.path.join(pack_folder, name)
-    if os.path.islink(path):
-        if os.path.realpath(path) == os.path.realpath(target):
+    if osdep.is_link(path):
+        if osdep.same_path(path, target):
             return
         os.unlink(path)
     elif os.path.isdir(path):
@@ -65,7 +67,7 @@ def link_folder(pack_folder, name, target):
         shutil.rmtree(path, ignore_errors=True)
     elif os.path.exists(path):
         return  # a file with that name: leave it alone
-    os.symlink(target, path)
+    osdep.link(target, path)
 
 
 def link_folders(pack):

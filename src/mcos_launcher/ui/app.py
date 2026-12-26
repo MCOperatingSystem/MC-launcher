@@ -3,7 +3,6 @@
 
 import base64
 import os
-import signal
 import sys
 import time
 import traceback
@@ -13,7 +12,7 @@ from PyQt6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QLabel, QLineEdit, QSlider,
                              QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import __version__, content, instances, migrate, net, paths, procs, shared, skins, updater, xscreen
+from .. import __version__, content, instances, migrate, net, osdep, paths, procs, shared, skins, updater, winscreen, xscreen
 from ..prism import Prism
 from .account import AccountScreen
 from .common import STYLE, button, hbox, label, message, run_job
@@ -45,7 +44,8 @@ class SettingsScreen(Screen):
             button("Show Prism Launcher", self.show_prism),
             button("Report a problem", lambda: open_folder(ISSUES)), None))
         self.outer.addWidget(label("Prism Launcher starts the game for the MC OS Launcher. You never need it, "
-                                   "but “Show Prism Launcher” opens its own window inside this one for anything "
+                                   "but “Show Prism Launcher” opens its own window" + (" inside this one" if osdep.LINUX else "")
+                                   + " for anything "
                                    "it can do that this launcher can't.", "dim"))
         self.stream_area = QWidget()
         sl = QVBoxLayout(self.stream_area)
@@ -65,6 +65,11 @@ class SettingsScreen(Screen):
 
     def show_prism(self):
         prism = Prism.find()
+        if prism and not osdep.LINUX:
+            prism.prepare()
+            prism.stop_hidden()
+            prism.start_hidden([], winscreen.PrismWindows())
+            return
         if not prism or not xscreen.VirtualScreen.available():
             return
         xscreen.shared().start()
@@ -518,7 +523,7 @@ class Window(QWidget):
         except Exception:
             pass
         super().closeEvent(e)
-        os.kill(os.getpid(), signal.SIGKILL)
+        os.kill(os.getpid(), osdep.KILL)
 
 
 def shut_down_helpers():
