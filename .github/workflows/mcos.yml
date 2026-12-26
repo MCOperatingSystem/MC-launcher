@@ -211,6 +211,8 @@ jobs:
   # The phone app: Amethyst at a fixed commit, made into the launcher by phone/android/prepare.py
   android:
     needs: test
+    # (a branch with a pull request is built once, for the pull request)
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
