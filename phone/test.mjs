@@ -11,11 +11,6 @@ export default async function (page, t) {
     t.adb('push', '/tmp/Alex.json', '/data/local/tmp/Alex.json')
     t.adb('shell', `mkdir -p /data/data/${APP}/accounts && cp /data/local/tmp/Alex.json /data/data/${APP}/accounts/ && chown -R ${own}:${own} /data/data/${APP}/accounts && restorecon -R /data/data/${APP}/accounts`)
     await page.evaluate(() => __event('resume', null))
-    // the game tells what its threads are doing, for when it hangs
-    execFileSync('sh', ['-c', 'mkdir -p /tmp/stacks && javac --release 17 -d /tmp/stacks "$0/Stacks.java" && printf "Premain-Class: Stacks\\n" > /tmp/stacks.mf && jar cfm /tmp/stacks.jar /tmp/stacks.mf -C /tmp/stacks .', new URL('stacks', import.meta.url).pathname], { stdio: 'inherit' })
-    writeFileSync('/tmp/custom_env.txt', `JAVA_TOOL_OPTIONS=-javaagent:${HOME}/stacks.jar=${HOME}/stacks.txt\n`)
-    for (const f of ['stacks.jar', 'custom_env.txt']) t.adb('push', '/tmp/' + f, '/data/local/tmp/' + f)
-    t.adb('shell', `mkdir -p ${HOME} && cp /data/local/tmp/stacks.jar /data/local/tmp/custom_env.txt ${HOME}/ && chown -R ${own}:${own} ${HOME} && restorecon -R ${HOME}`)
   } else {
     await t.tap('Sign in with Microsoft')
     await t.tap('Sign in with Microsoft')
@@ -52,6 +47,14 @@ export default async function (page, t) {
   await t.see(/^Zoomify/)
   await t.back()
   await t.see('Memory for the game')
+  if (t.device) {
+    // the game writes down what its threads are doing, for when it hangs
+    execFileSync('sh', ['-c', 'mkdir -p /tmp/stacks && javac --release 17 -d /tmp/stacks "$0/Stacks.java" && cp "$0/fabric.mod.json" /tmp/stacks/ && jar cf /tmp/stacks.jar -C /tmp/stacks .', new URL('stacks', import.meta.url).pathname], { stdio: 'inherit' })
+    t.adb('push', '/tmp/stacks.jar', '/data/local/tmp/stacks.jar')
+    const mods = t.adb('shell', `find /data/data/${APP} /storage/emulated/0/Android/data/${APP} -type d -name mods 2>/dev/null || true`).trim().split('\n')
+    console.log('mods: ' + mods)
+    for (const m of mods) t.adb('shell', `cp /data/local/tmp/stacks.jar '${m.trim()}/' && chown $(stat -c %U:%G '${m.trim()}') '${m.trim()}/stacks.jar' && restorecon '${m.trim()}/stacks.jar'`)
+  }
   await t.tap('Play')
   if (!t.device) {
     await t.see('Downloading Minecraft…')
@@ -77,7 +80,7 @@ export default async function (page, t) {
   console.log('The game said:\n' + said.slice(-6000))
   if (!/Sound engine started|textures\/atlas\/gui/.test(said)) {
     const ask = (...a) => { try { return t.adb('shell', ...a) } catch (e) { return String(e.stdout || e) } }
-    console.log(ask(`head -3 /proc/meminfo; top -b -n 1 -H -m 8 -p $(pidof ${APP}:game)`))
+    console.log(ask(`head -3 /proc/meminfo; top -b -n 1 -H -m 8`))
     for (let i = 0; i < 4; i++) {
       const all = ask(`cat ${HOME}/stacks.txt`)
       writeFileSync(`screens/stacks${i}.txt`, all)

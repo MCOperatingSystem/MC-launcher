@@ -3,23 +3,22 @@ import java.io.File;
 import java.io.PrintWriter;
 import java.util.Map;
 
-/** For the phone test only: writes what the game's threads are doing to a file, every 5 seconds. -javaagent:stacks.jar=FILE
-    It starts late and does without lambdas: Amethyst's own agent changes classes at the start, and breaks when others load too. */
+/** For the phone test only: writes what the game's threads are doing to a file, every 5 seconds.
+    It's a mod, not a Java agent: Amethyst has an agent of its own, and the game doesn't start with two. */
 public class Stacks extends Thread {
-    private final String file;
+    private static final String FILE = "/data/data/org.mcos.launcher/files/minecraft/stacks.txt";
 
-    private Stacks(String file) {
-        super("stacks");
-        this.file = file;
-        setDaemon(true);
+    public static void begin() {
+        Stacks s = new Stacks();
+        s.setName("stacks");
+        s.setDaemon(true);
+        s.start();
     }
-
-    public static void premain(String file) { new Stacks(file).start(); }
 
     @Override public void run() {
         try {
-            for (Thread.sleep(45000); ; Thread.sleep(5000)) {
-                File fresh = new File(file.concat(".new"));
+            for (; ; Thread.sleep(5000)) {
+                File fresh = new File(FILE + ".new");
                 PrintWriter out = new PrintWriter(fresh);
                 for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
                     out.print('"');
@@ -33,7 +32,7 @@ public class Stacks extends Thread {
                     out.println();
                 }
                 out.close();
-                fresh.renameTo(new File(file));
+                fresh.renameTo(new File(FILE));
             }
         } catch (Exception e) {
             e.printStackTrace();

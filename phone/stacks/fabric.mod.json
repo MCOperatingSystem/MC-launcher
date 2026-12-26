@@ -1,0 +1,1 @@
+{"schemaVersion": 1, "id": "mcos-stacks", "version": "1.0.0", "name": "Stacks", "entrypoints": {"main": ["Stacks::begin"]}}
