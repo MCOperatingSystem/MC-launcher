@@ -254,7 +254,7 @@ jobs:
 
   # makes a pack on an emulated phone and plays it up to Minecraft's title screen
   android-test:
-    name: Phone app on Android ${{ matrix.api }}
+    name: Phone app on Android ${{ matrix.api }} ${{ matrix.try }}
     needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -262,6 +262,9 @@ jobs:
       fail-fast: false
       matrix:
         api: [30, 35]
+        try: [plain, patched]
+    env:
+      TRY: ${{ matrix.try }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -276,7 +279,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'pull_request'
         with:
-          name: phone-screens-${{ matrix.api }}
+          name: phone-screens-${{ matrix.api }}-${{ matrix.try }}
           path: screens
           if-no-files-found: ignore
 
