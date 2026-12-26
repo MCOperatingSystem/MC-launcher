@@ -226,6 +226,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - uses: actions/setup-java@v5   # (the test's Minecraft)
+        with:
+          distribution: temurin
+          java-version: "21"
       - name: Test on Windows
         shell: pwsh
         run: |
@@ -277,6 +281,10 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check -q PyQt6 psutil
           python -m unittest discover -s tests -v
+      - uses: actions/setup-java@v5   # (the test's Minecraft)
+        with:
+          distribution: temurin
+          java-version: "21"
       - name: Prism Launcher
         env:
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}

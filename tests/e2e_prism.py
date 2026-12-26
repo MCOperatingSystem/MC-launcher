@@ -2,7 +2,7 @@
 sight, a pack linked into it, and the game found again by the launcher. For the Windows and Mac
 versions (CI). A computer without a graphics card stops at "no OpenGL", which is far enough.
 
-  MCOS_PRISM_COMMAND=…/prismlauncher python tests/e2e_prism.py"""
+  JAVA_HOME=… (Java 21) MCOS_PRISM_COMMAND=…/prismlauncher python tests/e2e_prism.py"""
 
 import json
 import os
@@ -16,8 +16,62 @@ home = tempfile.mkdtemp()
 os.environ.update(MCOS_LAUNCHER_HOME=os.path.join(home, "launcher"), APPDATA=os.path.join(home, "appdata"),
                   XDG_DATA_HOME=os.path.join(home, "data"))
 
+import urllib.request  # noqa: E402
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+
 from mcos_launcher import osdep, procs, updater  # noqa: E402
 from mcos_launcher.prism import Launch, Prism  # noqa: E402
+
+META = "https://meta.prismlauncher.org/v1/"
+
+
+def fetch(url, *path):
+    """A download, saved in Prism's folder where Prism itself would put it."""
+    request = urllib.request.Request(url, headers={"User-Agent": "MCOS-launcher-test"})
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as r:
+                data = r.read()
+            break
+        except OSError:
+            if attempt == 3:
+                raise
+            time.sleep(3)
+    target = os.path.join(prism.data_dir, *path)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "wb") as f:
+        f.write(data)
+    return data
+
+
+def jar(library):
+    """(address, folders and name) of a library, from its name: group:thing:version:kind."""
+    group, thing, version, *kind = library["name"].split(":")
+    path = [*group.split("."), thing, version, "-".join([thing, version, *kind]) + ".jar"]
+    found = library.get("downloads", {}).get("artifact", {}).get("url")
+    return found or (library.get("url") or "https://libraries.minecraft.net/").rstrip("/") + "/" + "/".join(path), path
+
+
+def get_game(minecraft, loader):
+    """Without a real account Prism only plays what's already here, so this gets Minecraft first."""
+    fetch(META + "index.json", "meta", "index.json")
+    parts, libraries = [("net.minecraft", minecraft), ("net.fabricmc.intermediary", minecraft),
+                        ("net.fabricmc.fabric-loader", loader)], []
+    for uid, version in parts:   # (grows: Minecraft names the LWJGL it needs)
+        fetch(f"{META}{uid}/index.json", "meta", uid, "index.json")
+        info = json.loads(fetch(f"{META}{uid}/{version}.json", "meta", uid, version + ".json"))
+        libraries += info.get("libraries", []) + ([info["mainJar"]] if "mainJar" in info else [])
+        parts += [(r["uid"], r["suggests"]) for r in info.get("requires", []) if r["uid"] == "org.lwjgl3"]
+        if "assetIndex" in info:
+            index = info["assetIndex"]
+            objects = json.loads(fetch(index["url"], "assets", "indexes", index["id"] + ".json"))["objects"]
+            for name in objects:
+                if name.startswith("icons/"):
+                    h = objects[name]["hash"]
+                    fetch(f"https://resources.download.minecraft.net/{h[:2]}/{h}", "assets", "objects", h[:2], h)
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda library: fetch(jar(library)[0], "libraries", *jar(library)[1]), libraries))
+
 
 osdep.app_data = lambda: os.path.join(home, "appdata")
 prism = Prism.find()
@@ -43,7 +97,9 @@ assert prism.playable_account(), "the account isn't seen"
 game = os.path.join(home, "launcher", "instances", "A pack é")
 os.makedirs(game)
 spec = {"name": "A pack é", "minecraft": "1.21.8", "loader": "fabric", "loader_version": "0.17.3", "game_dir": game,
-        "memory": 1024, "account": "0" * 31 + "2"}
+        "memory": 1024, "account": "0" * 31 + "2",
+        "java": os.path.join(os.environ["JAVA_HOME"], "bin", "javaw.exe" if osdep.WINDOWS else "java")}
+get_game(spec["minecraft"], spec["loader_version"])
 iid = prism.write_instance(spec)
 launch = Launch(prism, iid, game, ["--launch", iid, "--offline", "Tester"], None)
 end = launch.wait_for_game(status=print, question=lambda: print("Prism asks something"))
