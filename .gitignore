@@ -4,3 +4,8 @@ packaging/arch/*.pkg.tar.*
 __pycache__/
 *.pyc
 /out/
+/prism/
+/dist/
+/build-*/
+/VERSION
+/data/curseforge-api-key

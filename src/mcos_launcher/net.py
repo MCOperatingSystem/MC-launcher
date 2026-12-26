@@ -11,7 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import paths
+from . import osdep, paths
 
 USER_AGENT = "MCOperatingSystem/MC-launcher (MC OS Launcher)"
 
@@ -175,7 +175,7 @@ def safe_name(name):
 
 
 def rmtree(path):
-    if os.path.islink(path) or os.path.isfile(path):
+    if osdep.is_link(path) or os.path.isfile(path):
         os.unlink(path)
     elif os.path.isdir(path):
         shutil.rmtree(path, ignore_errors=True)
