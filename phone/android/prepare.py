@@ -85,8 +85,6 @@ change(gradle,
         '            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "server-link-public"\n'
         '            keyAlias System.getenv("ANDROID_KEY_ALIAS") ?: "server-link"\n'
         '            keyPassword System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "server-link-public"'),
-       ("sourceCompatibility JavaVersion.VERSION_1_8\n        targetCompatibility JavaVersion.VERSION_1_8",
-        "sourceCompatibility JavaVersion.VERSION_17\n        targetCompatibility JavaVersion.VERSION_17"),
        ("    ndkVersion = ", """    sourceSets {
         main {
             assets.srcDir 'mcos/assets'
