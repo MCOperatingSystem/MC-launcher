@@ -217,7 +217,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {path: launcher}
       - uses: actions/checkout@v4
-        with: {repository: Kinggregv2/MCOS-store, ref: claude/project-thread-kqotvg, path: store}
+        with: {repository: Kinggregv2/MCOS-store, ref: main, path: store}
       - uses: actions/checkout@v4
         with:
           repository: AngelAuraMC/Amethyst-Android
@@ -268,9 +268,11 @@ jobs:
         with:
           name: mcos-launcher-android
           path: out
-      - uses: Kinggregv2/MCOS-store/phone-kit/test@claude/project-thread-kqotvg
+      - uses: Kinggregv2/MCOS-store/phone-kit/test@main
         with:
           api: ${{ matrix.api }}
+          # Minecraft needs OpenGL ES 3.1; the emulator's usual one stops at 3.0
+          gpu: ${{ matrix.api == 30 && 'swangle_indirect' || 'host' }}
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'pull_request'
         with:

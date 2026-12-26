@@ -67,5 +67,14 @@ export default async function (page, t) {
   await t.sleep(25000)
   await t.shot('minecraft')
   console.log('The game said:\n' + said.slice(-6000))
+  if (!/Sound engine started|textures\/atlas\/gui/.test(said)) {
+    // what it's busy with
+    const ask = (...a) => { try { return t.adb('shell', ...a) } catch (e) { return String(e.stdout || e) } }
+    console.log(ask('head -5 /proc/meminfo; top -b -n 1 -H -m 25'))
+    const busy = ask(`debuggerd -b $(pidof ${APP}:game)`)
+    writeFileSync('screens/stacks.txt', busy)
+    console.log(busy.split('\n\n').filter(x => /Render|"Thread-|main|GC/.test(x.slice(0, 200))).map(x => x.slice(0, 3000)).join('\n\n').slice(0, 30000))
+    console.log(ask(`logcat -d --pid=$(pidof ${APP}:game) | tail -150`))
+  }
   t.ok(/Sound engine started|textures\/atlas\/gui/.test(said) && !/"code"/.test(log()), 'Minecraft didn’t get to its title screen')
 }
