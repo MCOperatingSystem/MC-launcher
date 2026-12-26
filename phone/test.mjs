@@ -57,10 +57,13 @@ export default async function (page, t) {
   await t.shot('starting')
   // the real game: its own log says when it's on the title screen
   const log = () => { try { return t.adb('shell', `cat /data/data/${APP}/files/minecraft/latestlog.txt /data/data/${APP}/files/minecraft/mcos-exit.json 2>/dev/null`) } catch (e) { return String(e.stdout || '') } }
-  let said = ''
+  let said = '', quiet = 0
   for (let i = 0; i < 100; i++) {
     await t.sleep(6000)
-    said = log()
+    const now = log()
+    quiet = now === said ? quiet + 1 : 0
+    said = now
+    if (quiet === 30) break      // (three minutes without a word)
     if (i % 15 === 14) await t.shot('loading')
     if (/Sound engine started|textures\/atlas\/gui/.test(said) || /"code"/.test(said)) break
   }
@@ -68,13 +71,18 @@ export default async function (page, t) {
   await t.shot('minecraft')
   console.log('The game said:\n' + said.slice(-6000))
   if (!/Sound engine started|textures\/atlas\/gui/.test(said)) {
-    // what it's busy with
+    // what it's busy with: its Java threads (into its own log), and the busiest one's native side
     const ask = (...a) => { try { return t.adb('shell', ...a) } catch (e) { return String(e.stdout || e) } }
-    console.log(ask('head -5 /proc/meminfo; top -b -n 1 -H -m 25'))
-    const busy = ask(`debuggerd -b $(pidof ${APP}:game)`)
-    writeFileSync('screens/stacks.txt', busy)
-    console.log(busy.split('\n\n').filter(x => /Render|"Thread-|main|GC/.test(x.slice(0, 200))).map(x => x.slice(0, 3000)).join('\n\n').slice(0, 30000))
-    console.log(ask(`logcat -d --pid=$(pidof ${APP}:game) | tail -150`))
+    const pid = ask(`pidof ${APP}:game`).trim(), top = ask(`head -3 /proc/meminfo; top -b -n 1 -H -m 8 -p ${pid} || top -b -n 1 -H -m 8`)
+    console.log(top)
+    const before = log().length
+    for (let i = 0; i < 6; i++) { ask(`kill -3 ${pid}`); await t.sleep(1500) }
+    const java = log().slice(before)
+    writeFileSync('screens/java.txt', java)
+    console.log('JAVA ' + java.split('\n\n').filter(x => /"Render thread"|"main"|"Worker-Main/.test(x)).slice(0, 12).join('\n\n').slice(0, 25000))
+    const native = ask(`debuggerd -b ${pid}`)
+    writeFileSync('screens/stacks.txt', native)
+    console.log('NATIVE ' + native.split('\n\n').filter(x => /Render thread|JVM Main/.test(x.slice(0, 200))).join('\n\n').slice(0, 12000))
   }
   t.ok(/Sound engine started|textures\/atlas\/gui/.test(said) && !/"code"/.test(log()), 'Minecraft didn’t get to its title screen')
 }

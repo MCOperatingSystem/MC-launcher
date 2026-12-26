@@ -271,8 +271,8 @@ jobs:
       - uses: Kinggregv2/MCOS-store/phone-kit/test@main
         with:
           api: ${{ matrix.api }}
-          # Minecraft needs OpenGL ES 3.1; the emulator's usual one stops at 3.0
-          gpu: ${{ matrix.api == 30 && 'swangle_indirect' || 'host' }}
+          # (one with OpenGL ES 3.1, one with 3.0)
+          gpu: ${{ matrix.api == 30 && 'swangle_indirect' || 'swiftshader_indirect' }}
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'pull_request'
         with:
