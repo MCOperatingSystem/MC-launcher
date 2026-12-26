@@ -307,7 +307,16 @@ jobs:
 
   release:
     needs: [test, packages, arch, install, windows, mac]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # (GitHub sometimes has no Mac free for hours and gives up: the rest is released without it then)
+    if: >-
+      ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      !cancelled() &&
+      needs.mac.result != 'failure' &&
+      needs.test.result == 'success' &&
+      needs.packages.result == 'success' &&
+      needs.arch.result == 'success' &&
+      needs.install.result == 'success' &&
+      needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
