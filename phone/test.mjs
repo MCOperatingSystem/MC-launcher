@@ -66,7 +66,7 @@ export default async function (page, t) {
   for (let i = 0; i < 100; i++) {
     await t.sleep(6000)
     const now = log()
-    quiet = now === said ? quiet + 1 : 0
+    quiet = now && now === said ? quiet + 1 : 0
     said = now
     if (quiet === 30) break      // (three minutes without a word)
     if (i % 15 === 14) await t.shot('loading')

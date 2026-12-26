@@ -41,6 +41,8 @@ import java.util.concurrent.ExecutionException
 object Game {
     private const val PROFILE = "6d636f73-0000-4000-8000-000000000001"
     private val app get() = App.app
+    private var lastText = ""
+    private var lastTold = 0L
 
     /** Puts Amethyst's own files in place (only what's new in this version) and tells the screens about its downloads. */
     private val ready by lazy {
@@ -55,6 +57,10 @@ object Game {
                         ProgressLayout.DOWNLOAD_MINECRAFT -> "Downloading Minecraft"
                         else -> "Getting ready"
                     }
+                    // (it says so for every small file; Android drops an app's notifications when there are too many)
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (text == lastText && now - lastTold < 500) return
+                    lastText = text; lastTold = now
                     App.Bridge.emit("work", JSONObject().put("text", text).put("part", if (progress in 1..100) progress / 100.0 else JSONObject.NULL).toString())
                     App.Bridge.busy(text, progress.coerceIn(0, 100))
                 }
