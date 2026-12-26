@@ -225,7 +225,12 @@ jobs:
           submodules: recursive
           path: amethyst
       - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: '21'}
+        with:
+          distribution: temurin
+          # (its helpers for old versions of the game are built with Java 8; the last one runs the build)
+          java-version: |
+            8
+            21
       - uses: actions/setup-python@v5
         with: {python-version: '3.13'}
       - uses: gradle/actions/setup-gradle@v4
