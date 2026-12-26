@@ -154,6 +154,7 @@ object Game {
             name = a.getString("name")
             lastVersionId = a.getString("version")
             gameDir = a.getString("folder")
+            useANGLE = a.getBoolean("vulkan")
             controlFile = a.getString("controls").ifEmpty { null }
             // (Amethyst gets newer Javas by itself; Minecraft 1.16 and older run on nothing but Java 8)
             if (a.getInt("java") == 8) javaDir = Tools.LAUNCHERPROFILES_RTPREFIX + java(8)

@@ -167,6 +167,7 @@ function pack(short) {
       h('div.card.pad.gap', v.touch ? h('div', 'Walk with the pad on the left, look around by dragging, tap to place or use, hold to break. Tap your things at the bottom to choose one.')
         : h('div', 'Walk with the pad on the left and look around by dragging. The buttons on the screen stand for the keys of a keyboard.')),
       card(row({ icon: 'storage', name: 'Memory for the game', value: v.memory ? gb(v.memory) : 'Automatic', onclick: memory }),
+        row({ icon: 'tune', name: 'Graphics', value: v.vulkan ? 'Vulkan' : 'Normal', onclick: graphics }),
         row({ icon: 'edit', name: 'Rename', onclick: rename }),
         row({ icon: 'delete', name: 'Delete this pack', onclick: gone })))
   }
@@ -176,6 +177,10 @@ function pack(short) {
     for (let m = 1024; m <= v.phone.whole * 0.7; m += 512) list.push([m, gb(m)])
     const m = await choose('Memory for the game', list, v.memory, { search: false })
     if (m !== undefined) { await phone.call('set_memory', { id, memory: m }); load() }
+  }
+  const graphics = async () => {
+    const g = await choose('Graphics', [[false, 'Normal', 'Right for most phones'], [true, 'Vulkan', 'Try this when Minecraft looks wrong or stops while it starts']], v.vulkan, { search: false })
+    if (g !== undefined) { await phone.call('set_vulkan', { id, vulkan: g }); load() }
   }
   const rename = () => {
     const name = input(v.name, () => 0, { autocapitalize: 'words' })

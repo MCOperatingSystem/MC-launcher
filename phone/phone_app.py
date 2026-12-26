@@ -172,7 +172,7 @@ def pack(id):
     p = _pack(id)
     memory = json.loads(str(game.memory()))
     out = _short(p)
-    out.update({"minecraft": p.minecraft, "loader": p.loader, "memory": p.memory or 0, "phone": memory,
+    out.update({"minecraft": p.minecraft, "loader": p.loader, "memory": p.memory or 0, "phone": memory, "vulkan": bool(p.data.get("vulkan")),
                 "description": p.data.get("description") or "", "worlds": [w for w, _ in p.worlds()],
                 "touch": TOUCH in p.project_ids("mods"),
                 "content": {k: [{"file": m["file"], "name": m["name"], "on": not m["disabled"], "version": m.get("version") or "",
@@ -197,6 +197,11 @@ def rename(id, name):
 
 def set_memory(id, memory):
     _pack(id).set(memory=memory or None)
+
+
+def set_vulkan(id, vulkan):
+    """Draws through the phone's Vulkan driver (ANGLE), for phones whose OpenGL ES driver gets Minecraft wrong."""
+    _pack(id).set(vulkan=vulkan or None)
 
 
 def delete(id):
@@ -412,7 +417,7 @@ def play(id, again=False):
         net.write_json(PLAYING, {"pack": p.id, "started": time.time()})
         try:
             game.play(json.dumps({"version": version, "java": _java_for(p.minecraft), "folder": f"instances/{p.id}", "name": p.name,
-                                  "memory": p.memory or 0, "controls": _controls() if touch else ""}))
+                                  "memory": p.memory or 0, "vulkan": bool(p.data.get("vulkan")), "controls": _controls() if touch else ""}))
         except Exception as e:
             os.remove(PLAYING)
             said = re.sub(r"^[\w.]+(?:Exception|Error): ", "", str(e))
@@ -471,7 +476,7 @@ def _after():
     out = []
     for x in found[:3]:
         kind = "unknown" if x.kind == "prism_stopped" else x.kind
-        out.append({"kind": kind, "title": _plain(x.title()), "about": _plain(x.explanation()) if kind != "unknown" else "No known cause was found.",
+        out.append({"kind": kind, "title": _plain(x.title()), "about": _plain(x.explanation()) if kind != "unknown" else "No known cause was found. If it keeps happening, choose the other Graphics in the pack.",
                     "log": x.log or crash.error_lines(logs) or (logs["prism"] or "")[-1500:], "mod": x.mod, "mod_name": x.mod_name or x.mod, "other": x.other,
                     "java": x.java, "file": x.file, "version_needed": x.version_needed, "other_name": x.other_name,
                     "fix": kind in ("missing_mod", "other_version", "incompatible", "out_of_memory", "too_much_memory"),

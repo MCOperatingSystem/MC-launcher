@@ -47,6 +47,11 @@ export default async function (page, t) {
   await t.see(/^Zoomify/)
   await t.back()
   await t.see('Memory for the game')
+  // (the emulator's OpenGL ES stops answering while Minecraft loads: its own pipe to the PC, not something a phone has)
+  await t.tap('Graphics')
+  await t.shot('graphics')
+  await t.tap('Vulkan')
+  await t.see('Vulkan')
   if (t.device) {
     // the game writes down what its threads are doing, for when it hangs
     execFileSync('sh', ['-c', 'mkdir -p /tmp/stacks && javac --release 17 -d /tmp/stacks "$0/Stacks.java" && cp "$0/fabric.mod.json" /tmp/stacks/ && jar cf /tmp/stacks.jar -C /tmp/stacks .', new URL('stacks', import.meta.url).pathname], { stdio: 'inherit' })
