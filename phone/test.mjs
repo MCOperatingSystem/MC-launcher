@@ -81,7 +81,14 @@ export default async function (page, t) {
   if (!/Sound engine started|textures\/atlas\/gui/.test(said)) {
     const ask = (...a) => { try { return t.adb('shell', ...a) } catch (e) { return String(e.stdout || e) } }
     console.log(ask(`head -3 /proc/meminfo; top -b -n 1 -H -m 8`))
-    for (let i = 0; i < 4; i++) {
+    const pid = ask(`pidof ${APP}:game`).trim()
+    console.log('LOGCAT ' + pid)
+    const cat = ask(`logcat -d --pid=${pid || 1}`).split('\n').filter(l => !/jrelog|avc:/.test(l))
+    console.log([...cat.slice(0, 120), '…', ...cat.slice(-60)].map(l => l.slice(0, 220)).join('\n'))
+    console.log(ask(`logcat -d | grep -iE "goldfish|emugl|EGL|lowmemory|gralloc" | tail -40`))
+    console.log('PERF ' + ask(`cd /data/local/tmp && simpleperf record -e cpu-clock -g -p ${pid} --duration 3 -o p.data 2>&1 | tail -3; simpleperf report -i p.data -g caller --comms 'Render thread' 2>&1 | head -120`))
+    console.log(ask(`for i in 1 2 3 4 5 6 7 8; do for t in /proc/${pid}/task/*; do grep -q "Render thread" $t/comm && { cat $t/syscall $t/wchan; echo; }; done; done`))
+    for (let i = 0; i < 2; i++) {
       const all = ask(`cat ${HOME}/stacks.txt`)
       writeFileSync(`screens/stacks${i}.txt`, all)
       console.log('STACK ' + (all.split('\n\n').find(x => x.startsWith('"Render thread"')) || all).slice(0, 6000))
