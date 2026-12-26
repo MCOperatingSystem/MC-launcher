@@ -1,12 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Looking at and stopping processes (Linux /proc)."""
+"""Looking at and stopping processes (Linux /proc; psutil on Windows and Mac)."""
 
 import os
 import signal
 import time
 
+from .osdep import KILL, LINUX, MAC
+
+if not LINUX:
+    import psutil
+
 
 def all_pids():
+    if not LINUX:
+        return psutil.pids()
     try:
         return [int(p) for p in os.listdir("/proc") if p.isdigit()]
     except OSError:
@@ -14,6 +21,11 @@ def all_pids():
 
 
 def cmdline(pid):
+    if not LINUX:
+        try:
+            return psutil.Process(pid).cmdline()
+        except (psutil.Error, OSError):
+            return []
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             return [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
@@ -22,6 +34,11 @@ def cmdline(pid):
 
 
 def environ(pid):
+    if not LINUX:
+        try:
+            return [f"{k}={v}" for k, v in psutil.Process(pid).environ().items()]
+        except (psutil.Error, OSError):
+            return []
     try:
         with open(f"/proc/{pid}/environ", "rb") as f:
             return [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
@@ -30,6 +47,11 @@ def environ(pid):
 
 
 def cwd(pid):
+    if not LINUX:
+        try:
+            return os.path.realpath(psutil.Process(pid).cwd())
+        except (psutil.Error, OSError):
+            return None
     try:
         return os.path.realpath(os.readlink(f"/proc/{pid}/cwd"))
     except OSError:
@@ -37,6 +59,11 @@ def cwd(pid):
 
 
 def parent(pid):
+    if not LINUX:
+        try:
+            return psutil.Process(pid).ppid()
+        except (psutil.Error, OSError):
+            return -1
     try:
         with open(f"/proc/{pid}/stat") as f:
             return int(f.read().rsplit(")", 1)[1].split()[1])
@@ -45,6 +72,11 @@ def parent(pid):
 
 
 def zombie(pid):
+    if not LINUX:
+        try:
+            return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+        except (psutil.Error, OSError):
+            return True
     try:
         with open(f"/proc/{pid}/stat") as f:
             return f.read().rsplit(")", 1)[1].split()[0] == "Z"
@@ -54,6 +86,13 @@ def zombie(pid):
 
 def write_bytes(pid):
     """How much a process has written to the disk so far (None when it can't be read)."""
+    if MAC:
+        return None  # a Mac doesn't tell
+    if not LINUX:
+        try:
+            return psutil.Process(pid).io_counters().write_bytes
+        except (psutil.Error, OSError):
+            return None
     try:
         with open(f"/proc/{pid}/io") as f:
             for line in f:
@@ -65,7 +104,7 @@ def write_bytes(pid):
 
 
 def alive(pid):
-    return pid > 0 and os.path.exists(f"/proc/{pid}") and not zombie(pid)
+    return pid > 0 and (not LINUX or os.path.exists(f"/proc/{pid}")) and not zombie(pid)
 
 
 def descendants(pid):
@@ -96,7 +135,7 @@ def stop_tree(pid, wait=3.0):
     for p in tree:
         if alive(p):
             try:
-                os.kill(p, signal.SIGKILL)
+                os.kill(p, KILL)
             except OSError:
                 pass
 
@@ -106,17 +145,20 @@ def is_game(pid):
     for a in args:
         if "org.prismlauncher.EntryPoint" in a or "net.minecraft.client" in a:
             return True
-    return len(args) > 1 and (args[0].endswith("/java") or args[0] == "java")
+    program = os.path.basename(args[0].replace("\\", "/")).lower() if args else ""
+    return len(args) > 1 and program in ("java", "java.exe", "javaw.exe")
 
 
 def running_in(folder):
     """A game (Java) process whose working folder is in `folder`."""
     try:
-        real = os.path.realpath(folder)
+        real = os.path.normcase(os.path.realpath(folder))
     except OSError:
         return None
     for p in all_pids():
-        c = cwd(p)
+        if not LINUX and not is_game(p):
+            continue  # (asking for the folder of every process is slow there)
+        c = os.path.normcase(cwd(p) or "")
         if c and (c == real or c.startswith(real + os.sep)) and is_game(p) and not zombie(p):
             return p
     return None

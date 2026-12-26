@@ -10,7 +10,7 @@ import re
 import shutil
 import zipfile
 
-from . import content, modrinth, net
+from . import content, modrinth, net, osdep
 
 MOD = r"(?:Mod )?'([^'\n]*)' \(([^)\s]+)\) (\S+)"
 OTHER = r"(?:mod )?(?:'([^'\n]*)' \(([^)\s]+)\)|([\w.\-]+))"
@@ -453,17 +453,6 @@ def jar_of(pack, mod_id):
     return None
 
 
-def total_memory_mb():
-    try:
-        with open("/proc/meminfo") as f:
-            for line in f:
-                if line.startswith("MemTotal:"):
-                    return int(line.split()[1]) // 1024
-    except OSError:
-        pass
-    return 8192
-
-
 def automatic_fix(pack, problem, status=lambda s: None):
     """Fixes it if that's safe. Returns a sentence about what was done, or None."""
     k = problem.kind
@@ -493,14 +482,14 @@ def automatic_fix(pack, problem, status=lambda s: None):
     if k == "incompatible" and problem.mod and problem.other:
         return make_compatible(pack, problem.mod, problem.other, status)
     if k == "out_of_memory":
-        total = total_memory_mb()
+        total = osdep.total_memory_mb()
         current = pack.memory or 2048
         new = min(current + 2048, max(2048, int(total * 0.6)))
         if new > current:
             pack.set(memory=new)
             return f"Gave Minecraft more memory ({new // 1024} GB)."
     if k == "too_much_memory" and pack.memory:
-        new = max(1024, min(pack.memory - 1024, int(total_memory_mb() * 0.4)))
+        new = max(1024, min(pack.memory - 1024, int(osdep.total_memory_mb() * 0.4)))
         pack.set(memory=new)
         return f"Gave Minecraft less memory ({new} MB)."
     if k in ("java_too_old", "java_too_new") and pack.java:
