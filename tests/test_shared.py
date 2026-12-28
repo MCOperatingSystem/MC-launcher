@@ -40,6 +40,51 @@ class SharedTest(helpers.TempHome):
         self.assertNotIn("version:4700", text)
         self.assertTrue(os.path.isfile(os.path.join(b.folder, "config", "keybindprofiles.json")))
 
+    def _start(self, pack):
+        shared.keybinds_in(pack)
+        shared.playing(pack)
+
+    def _play(self, pack, key):
+        """The player binds jump to `key` in the game."""
+        os.makedirs(os.path.join(pack.folder, "config"), exist_ok=True)
+        with open(os.path.join(pack.folder, "options.txt"), "w") as f:
+            f.write(f"version:4700\nkey_key.jump:{key}\n")
+        with open(os.path.join(pack.folder, "config", "keybindprofiles.json"), "w") as f:
+            f.write(key)
+
+    def _keys(self, pack):
+        with open(os.path.join(pack.folder, "options.txt")) as f:
+            options = f.read()
+        with open(os.path.join(pack.folder, "config", "keybindprofiles.json")) as f:
+            return options.split("key_key.jump:")[1].split("\n")[0], f.read()
+
+    def test_unbound_key_stays_when_the_launcher_was_closed_first(self):
+        a = instances.create("A", "26.4")
+        b = instances.create("B", "26.4")
+        self._start(a)
+        self._play(a, "key.keyboard.space")
+        shared.keybinds_out(a)
+        self._start(a)
+        self._play(a, "key.keyboard.unknown")  # and the launcher never sees the game end
+        self._start(a)
+        self.assertEqual(self._keys(a), ("key.keyboard.unknown",) * 2)
+        self._start(b)
+        self.assertEqual(self._keys(b), ("key.keyboard.unknown",) * 2)
+
+    def test_an_older_game_never_undoes_a_newer_change(self):
+        a = instances.create("A", "26.4")
+        b = instances.create("B", "26.4")
+        self._start(a)
+        self._play(a, "key.keyboard.j")
+        self._start(b)  # takes A's key
+        self._start(a)  # cancelled before the game opened
+        self._play(b, "key.keyboard.unknown")
+        shared.keybinds_out(b)
+        self._start(b)
+        self.assertEqual(self._keys(b), ("key.keyboard.unknown",) * 2)
+        self._start(a)
+        self.assertEqual(self._keys(a), ("key.keyboard.unknown",) * 2)
+
     def test_new_pack_gets_the_options_version(self):
         a = instances.create("A", "26.2")
         with open(os.path.join(a.folder, "options.txt"), "w") as f:

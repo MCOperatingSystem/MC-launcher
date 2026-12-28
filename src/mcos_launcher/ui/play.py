@@ -193,6 +193,7 @@ class PlayScreen(QWidget):
             shared.keybinds_in(pack)
             shared.fullscreen_by_default(pack)
             shared.resource_packs_on(pack)
+            shared.playing(pack)
         except OSError:
             pass  # never a reason not to play
         spec = pack.spec()
