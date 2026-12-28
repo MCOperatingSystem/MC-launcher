@@ -8,7 +8,7 @@ import re
 import shutil
 import time
 
-from . import net, paths
+from . import net, paths, procs
 
 FILE = "mcos-pack.json"
 LOADER_NAMES = {None: "Vanilla", "fabric": "Fabric", "quilt": "Quilt", "forge": "Forge", "neoforge": "NeoForge"}
@@ -70,7 +70,8 @@ class Pack:
 
     def describe(self):
         loader = LOADER_NAMES.get(self.loader, self.loader or "")
-        return f"Minecraft {self.minecraft}" + ("" if not self.loader else f" · {loader}")
+        return (f"Minecraft {self.minecraft}" + ("" if not self.loader else f" · {loader}")
+                + (" · didn't finish downloading" if self.data.get("unfinished") else ""))
 
     def icon_path(self):
         icon = os.path.join(self.folder, "mcos-icon.png")
@@ -224,6 +225,11 @@ def load(folder):
 
 
 def all_packs():
+    """Every pack that is ready (not the ones still being made)."""
+    return [p for p in _every_pack() if not p.data.get("making")]
+
+
+def _every_pack():
     root = paths.instances()
     packs = []
     try:
@@ -274,6 +280,38 @@ def create(name, minecraft, loader=None, loader_version=None, kind="custom", **e
     pack = Pack(folder, data)
     pack.save()
     return pack
+
+
+def _being_made(pack):
+    """Another launcher that is still open is making it right now."""
+    pid = pack.data.get("making")
+    return (isinstance(pid, int) and pid != os.getpid() and procs.alive(pid)
+            and "mcos" in " ".join(procs.cmdline(pid)).lower())
+
+
+def tidy_unfinished():
+    """When the launcher starts: packs that were still downloading when it was closed (or the computer
+    turned off) go to the trash folder. One with anything in its saves folder always stays, marked as
+    unfinished. Returns the names of those that went."""
+    gone = []
+    for pack in _every_pack():
+        if not pack.data.get("making") or _being_made(pack):
+            continue
+        try:
+            saves = os.listdir(os.path.join(pack.folder, "saves"))
+        except FileNotFoundError:
+            saves = []
+        except OSError:
+            saves = None  # can't look: treat it as if there are worlds
+        try:
+            if saves == []:
+                delete(pack)
+                gone.append(pack.name)
+            else:
+                pack.set(making=None, unfinished=True)
+        except OSError:
+            pass  # it stays hidden; next start tries again
+    return gone
 
 
 def delete(pack):
