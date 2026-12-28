@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 
-from . import instances, osdep, paths
+from . import instances, osdep, paths, procs
 
 KEYBIND_FILES = ("keybindprofiles.json", "multikeybinds.json")  # Keybind Profiles, Multi Keybinds
 
@@ -150,9 +150,57 @@ def _write_lines(path, lines):
     os.replace(tmp, path)
 
 
+# In a pack's folder from when it starts until its options and keybinds are saved for every pack:
+# what its files looked like, to tell whether the player changed something since.
+PLAYING = ".mcos-playing"
+
+
+def _settings_state(pack):
+    """When this pack's options and keybinds were last written, as [time, size] of each file."""
+    state = []
+    for path in [os.path.join(pack.folder, "options.txt")] + \
+            [os.path.join(pack.folder, "config", name) for name in KEYBIND_FILES]:
+        try:
+            st = os.stat(path)
+            state.append([st.st_mtime_ns, st.st_size])
+        except OSError:
+            state.append(None)
+    return state
+
+
+def playing(pack):
+    """The pack is about to start (its options are ready): keybinds_out is due, even if the launcher
+    is closed before the game."""
+    with open(os.path.join(pack.folder, PLAYING), "w", encoding="utf-8") as f:
+        json.dump(_settings_state(pack), f)
+
+
+def collect_unsaved():
+    """Saves the options and keybinds of games the launcher didn't see end: it was closed while they
+    ran, the PC was shut down, or the next game starts right after the last one was quit."""
+    waiting = []
+    for pack in instances.all_packs():
+        try:
+            with open(os.path.join(pack.folder, PLAYING), encoding="utf-8") as f:
+                before = json.load(f)
+        except (OSError, ValueError):
+            continue
+        state = _settings_state(pack)
+        if state != before:
+            waiting.append((max((s[0] for s in state if s), default=0), pack))
+        elif not procs.running_in(pack.folder):
+            os.unlink(os.path.join(pack.folder, PLAYING))
+    for _, pack in sorted(waiting, key=lambda w: w[0]):  # the last change wins
+        keybinds_out(pack)
+
+
 def keybinds_in(pack):
     """Before a pack plays: the options and keybinds last saved from any pack. Options this pack's
     Minecraft doesn't know are added too; it ignores them."""
+    try:
+        collect_unsaved()
+    except OSError:
+        pass
     store = keybinds_dir()
     shared = _stored_options(store)
     if shared:
@@ -213,3 +261,10 @@ def keybinds_out(pack):
         src = os.path.join(pack.folder, "config", name)
         if os.path.isfile(src):
             shutil.copyfile(src, os.path.join(store, name))
+    if procs.running_in(pack.folder):
+        playing(pack)  # still open (or a second copy is): what changes from now on counts too
+    else:
+        try:
+            os.unlink(os.path.join(pack.folder, PLAYING))
+        except OSError:
+            pass
