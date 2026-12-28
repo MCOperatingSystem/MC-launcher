@@ -7,7 +7,7 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
                              QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import content, crash, curseforge, instances, mcos_mods, modrinth, net, osdep, updater, versions
+from .. import content, curseforge, instances, mcos_mods, modrinth, net, osdep, updater, versions
 from .common import (Row, button, hbox, images, label, letter_picture, message, nice_count, rounded, run_job,
                      search_box)
 from .home import pack_picture
@@ -293,7 +293,7 @@ class PackSettings(QWidget):
     def refresh(self):
         p = self.screen.pack
         self.name.setText(p.name)
-        total = crash.total_memory_mb()
+        total = osdep.total_memory_mb()
         self.memory.blockSignals(True)
         self.memory.setRange(0, max(2, int(total * 0.75) // 512))
         self.memory.setValue((p.memory or 0) // 512)
