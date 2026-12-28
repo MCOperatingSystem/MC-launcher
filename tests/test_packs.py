@@ -1,6 +1,7 @@
 import json
 import os
 import unittest
+from unittest import mock
 
 import helpers  # noqa: F401
 from mcos_launcher import instances, migrate
@@ -34,6 +35,36 @@ class PackTest(helpers.TempHome):
         instances.delete(pack)
         self.assertFalse(os.path.exists(pack.folder))
         self.assertEqual(instances.all_packs(), [])
+
+    def half_made(self, pid):
+        pack = instances.create("Survival", "26.2", "fabric", "0.17.3", making=pid)
+        with open(os.path.join(pack.folder, "mods", "sodium.jar"), "wb"):
+            pass
+        return pack
+
+    def test_half_made_pack_is_put_away(self):
+        ready = instances.create("Building", "26.2")
+        pack = self.half_made(2 ** 22 + 1)  # no such process
+        self.assertEqual([p.name for p in instances.all_packs()], ["Building"])
+        self.assertEqual(instances.tidy_unfinished(), ["Survival"])
+        self.assertFalse(os.path.exists(pack.folder))
+        self.assertEqual(len(os.listdir(os.path.join(instances.paths.root(), "trash"))), 1)
+        self.assertTrue(os.path.exists(ready.folder))
+
+    def test_half_made_pack_with_a_world_always_stays(self):
+        pack = self.half_made(2 ** 22 + 1)
+        os.makedirs(os.path.join(pack.folder, "saves", "World"))
+        self.assertEqual(instances.tidy_unfinished(), [])
+        [kept] = instances.all_packs()
+        self.assertTrue(os.path.isdir(os.path.join(kept.folder, "saves", "World")))
+        self.assertIn("didn't finish", kept.describe())
+
+    def test_pack_another_launcher_is_making_is_left_alone(self):
+        pack = self.half_made(12345)
+        with mock.patch.object(instances.procs, "alive", return_value=True), \
+                mock.patch.object(instances.procs, "cmdline", return_value=["python3", "/usr/bin/mcos-launcher"]):
+            self.assertEqual(instances.tidy_unfinished(), [])
+        self.assertTrue(os.path.exists(pack.folder))
 
 
 class MigrateTest(helpers.TempHome):

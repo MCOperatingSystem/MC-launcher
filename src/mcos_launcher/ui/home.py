@@ -100,7 +100,8 @@ class HomeScreen(QWidget):
         self.packs_title.setVisible(bool(packs))
         if self.hero_pack:
             p = self.hero_pack
-            self.hero_kicker.setText("Play again" if p.data.get("lastPlayed") else "Ready to play")
+            self.hero_kicker.setText("Play again" if p.data.get("lastPlayed") else
+                                     "Not finished" if p.data.get("unfinished") else "Ready to play")
             self.hero_name.setText(p.name)
             self.hero_detail.setText(p.describe())
             self.hero_pic.setPixmap(rounded(pack_picture(p), 200, 18))

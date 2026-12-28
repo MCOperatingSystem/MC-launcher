@@ -283,6 +283,7 @@ def install_mcos_pack(entry, defaults, minecraft=None, status=_noop):
         raise InstallError(f"There's no {instances.LOADER_NAMES.get(loader)} for Minecraft {minecraft} yet.")
     pack = instances.create(entry.get("name") or entry.get("id", "MC OS pack"), minecraft, loader, loader_version,
                             kind="mcos", mcosPack=entry.get("id"), followMinecraft=True, autoUpdate=True,
+                            making=os.getpid(),  # not listed as a pack until everything is in
                             description=entry.get("description"))
     try:
         seen = set()
@@ -299,6 +300,7 @@ def install_mcos_pack(entry, defaults, minecraft=None, status=_noop):
                     raise
         status(f"Downloading mods ({len(mods)}/{len(mods)})…")
         ensure_keybinds(pack, _noop)
+        pack.set(making=None)
         try:
             pack.set(heldBack=held_back(entry, defaults, minecraft))
         except net.NetError:
@@ -341,7 +343,7 @@ def install_mrpack(version, project=None, status=_noop, kind="modrinth", raw=Non
                             source={"projectId": version.get("project_id"), "versionId": version.get("id"),
                                     "version": version.get("version_number") or index.get("versionId")},
                             description=(project or {}).get("description") or index.get("summary"),
-                            autoUpdate=False)
+                            autoUpdate=False, making=os.getpid())
     try:
         files = [x for x in index.get("files", []) if (x.get("env") or {}).get("client") != "unsupported"]
         root = os.path.realpath(pack.folder)
@@ -403,6 +405,7 @@ def install_mrpack(version, project=None, status=_noop, kind="modrinth", raw=Non
             except (net.NetError, OSError):
                 pass
         ensure_keybinds(pack, status)
+        pack.set(making=None)
     except BaseException:
         net.rmtree(pack.folder)
         raise

@@ -550,7 +550,8 @@ def shut_down_helpers():
 
 
 def startup():
-    """Before the window: old packs, the updater's scripts, tested updates."""
+    """Before the window: old packs, the updater's scripts, tested updates, half-made packs.
+    Returns the names of the half-made packs that were put away."""
     os.makedirs(paths.root(), exist_ok=True)
     migrate.run()
     try:
@@ -563,6 +564,7 @@ def startup():
     except Exception:
         pass
     instances.empty_trash()
+    return instances.tidy_unfinished()
 
 
 def log_file():
@@ -607,8 +609,11 @@ def main(argv):
     font = app.font()
     font.setPixelSize(17)
     app.setFont(font)
-    startup()
+    unfinished = startup()
     app.window = Window(fullscreen=not windowed)  # kept alive while the app runs
+    if unfinished:
+        app.window.show_problem(f"{', '.join(unfinished)} didn't finish downloading, so it isn't in your packs. "
+                                "Press New pack to make it again.")
     code = app.exec()
     try:
         os.unlink(os.path.join(paths.root(), "launcher.pid"))
