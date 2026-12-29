@@ -32,6 +32,9 @@ WizardStyle=modern
 UninstallDisplayName=MCOS Launcher
 CloseApplications=force
 RestartApplications=no
+#ifdef Sign
+SignTool=mcos
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "Put MCOS Launcher on the desktop"; Flags: unchecked
