@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 
@@ -28,6 +29,7 @@ class SharedTest(helpers.TempHome):
         os.makedirs(os.path.join(a.folder, "config"))
         with open(os.path.join(a.folder, "config", "keybindprofiles.json"), "w") as f:
             f.write("{}")
+        self._add_mod(a)
         shared.keybinds_out(a)
         with open(os.path.join(b.folder, "options.txt"), "w") as f:
             f.write("version:4800\nfov:0.9\nkey_key.jump:key.keyboard.space\n")
@@ -39,6 +41,11 @@ class SharedTest(helpers.TempHome):
         self.assertIn("version:4800", text)  # nor the file's format version
         self.assertNotIn("version:4700", text)
         self.assertTrue(os.path.isfile(os.path.join(b.folder, "config", "keybindprofiles.json")))
+
+    def _add_mod(self, pack):
+        os.makedirs(pack.content_folder("mods"), exist_ok=True)
+        with open(os.path.join(pack.content_folder("mods"), "keybind-profiles-1.2.1+26.4-fabric.jar"), "w"):
+            pass
 
     def _start(self, pack):
         shared.keybinds_in(pack)
@@ -61,6 +68,8 @@ class SharedTest(helpers.TempHome):
     def test_unbound_key_stays_when_the_launcher_was_closed_first(self):
         a = instances.create("A", "26.4")
         b = instances.create("B", "26.4")
+        self._add_mod(a)
+        self._add_mod(b)
         self._start(a)
         self._play(a, "key.keyboard.space")
         shared.keybinds_out(a)
@@ -74,6 +83,8 @@ class SharedTest(helpers.TempHome):
     def test_an_older_game_never_undoes_a_newer_change(self):
         a = instances.create("A", "26.4")
         b = instances.create("B", "26.4")
+        self._add_mod(a)
+        self._add_mod(b)
         self._start(a)
         self._play(a, "key.keyboard.j")
         self._start(b)  # takes A's key
@@ -84,6 +95,33 @@ class SharedTest(helpers.TempHome):
         self.assertEqual(self._keys(b), ("key.keyboard.unknown",) * 2)
         self._start(a)
         self.assertEqual(self._keys(a), ("key.keyboard.unknown",) * 2)
+
+    def test_key_unbound_in_a_pack_without_the_mod_stays_unbound(self):
+        plain = instances.create("Plain", "26.4.1")
+        modded = instances.create("Modded", "26.4", "fabric")
+        self._add_mod(modded)
+        profile = os.path.join(modded.folder, "config", "keybindprofiles.json")
+
+        def write(pack, jump):
+            with open(os.path.join(pack.folder, "options.txt"), "w") as f:
+                f.write(f"version:4700\nkey_key.jump:{jump}\nkey_key.back:key.keyboard.s\n")
+
+        self._start(modded)
+        os.makedirs(os.path.dirname(profile), exist_ok=True)
+        write(modded, "key.keyboard.space")
+        with open(profile, "w") as f:  # "Other" isn't in use; key.new is a key only another version has
+            json.dump({"active": "Mine", "profiles": [
+                {"name": "Other", "keys": {"key.jump": "key.keyboard.o"}},
+                {"name": "Mine", "keys": {"key.jump": "key.keyboard.space", "key.back": "key.keyboard.f24"}}]}, f)
+        shared.keybinds_out(modded)
+        self._start(plain)
+        write(plain, "key.keyboard.unknown")
+        shared.keybinds_out(plain)
+        self._start(modded)
+        with open(profile) as f:
+            other, mine = json.load(f)["profiles"]
+        self.assertEqual(mine["keys"], {"key.jump": "key.keyboard.unknown", "key.back": "key.keyboard.f24"})
+        self.assertEqual(other["keys"], {"key.jump": "key.keyboard.o"})
 
     def test_new_pack_gets_the_options_version(self):
         a = instances.create("A", "26.2")

@@ -7,9 +7,10 @@ import re
 import shutil
 import subprocess
 
-from . import instances, osdep, paths, procs
+from . import instances, keybinds, osdep, paths
 
-KEYBIND_FILES = ("keybindprofiles.json", "multikeybinds.json")  # Keybind Profiles, Multi Keybinds
+# the keybind mods' files, and the mod that writes each
+KEYBIND_FILES = {"keybindprofiles.json": "keybind-profiles", "multikeybinds.json": "multi-keybinds"}
 
 
 def pictures_dir():
@@ -150,8 +151,8 @@ def _write_lines(path, lines):
     os.replace(tmp, path)
 
 
-# In a pack's folder from when it starts until its options and keybinds are saved for every pack:
-# what its files looked like, to tell whether the player changed something since.
+# In a pack's folder: what its options and keybinds looked like when they were last the same as
+# everyone's, to tell whether the player changed something since.
 PLAYING = ".mcos-playing"
 
 
@@ -177,7 +178,8 @@ def playing(pack):
 
 def collect_unsaved():
     """Saves the options and keybinds of games the launcher didn't see end: it was closed while they
-    ran, the PC was shut down, or the next game starts right after the last one was quit."""
+    ran, the PC was shut down, the next game starts right after the last one was quit, or it was
+    started from Prism itself."""
     waiting = []
     for pack in instances.all_packs():
         try:
@@ -188,8 +190,6 @@ def collect_unsaved():
         state = _settings_state(pack)
         if state != before:
             waiting.append((max((s[0] for s in state if s), default=0), pack))
-        elif not procs.running_in(pack.folder):
-            os.unlink(os.path.join(pack.folder, PLAYING))
     for _, pack in sorted(waiting, key=lambda w: w[0]):  # the last change wins
         keybinds_out(pack)
 
@@ -243,28 +243,46 @@ def fullscreen_by_default(pack):
         _write_lines(options, out)
 
 
+def _keybind_mods(pack):
+    return {keybinds.mod_of(m["file"]) for m in pack.content("mods") if not m["disabled"]}
+
+
+def _keys_into_profile(path, keys):
+    """Keys changed in a pack without Keybind Profiles go into the profile in use too: packs with the
+    mod take their keys from the profile, not from Minecraft's options."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        profiles = data["profiles"]
+        profile = next((p for p in profiles if p["name"] == data.get("active")), profiles[0])
+        profile["keys"].update(keys)
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return  # no profiles yet: the mod makes one from Minecraft's options
+    _write_lines(path, [json.dumps(data, indent=2)])
+
+
 def keybinds_out(pack):
     """After a pack played: its options and keybinds become everyone's."""
     store = keybinds_dir()
     os.makedirs(store, exist_ok=True)
+    changed = {}
     lines = _read_lines(os.path.join(pack.folder, "options.txt"))
     if lines:
         mine = {k: line for line in lines if (k := _shared_option(line))}
         if mine:
             merged = _stored_options(store)
+            changed = {k[4:]: line.split(":", 1)[1] for k, line in mine.items()
+                       if k.startswith("key_") and merged.get(k, line) != line}
             merged.update(mine)  # options only other versions have stay too
             _write_lines(os.path.join(store, "options.txt"), list(merged.values()))
             version = [l for l in lines if l.startswith("version:")][:1]
             if version:
                 _write_lines(os.path.join(store, "options-version.txt"), version)
-    for name in KEYBIND_FILES:
+    mods = _keybind_mods(pack)
+    for name, mod in KEYBIND_FILES.items():
         src = os.path.join(pack.folder, "config", name)
-        if os.path.isfile(src):
+        if mod in mods and os.path.isfile(src):  # without the mod it's only the copy from keybinds_in
             shutil.copyfile(src, os.path.join(store, name))
-    if procs.running_in(pack.folder):
-        playing(pack)  # still open (or a second copy is): what changes from now on counts too
-    else:
-        try:
-            os.unlink(os.path.join(pack.folder, PLAYING))
-        except OSError:
-            pass
+    if changed and "keybind-profiles" not in mods:
+        _keys_into_profile(os.path.join(store, "keybindprofiles.json"), changed)
+    playing(pack)  # what changes from now on (a second copy may still be open) counts again
