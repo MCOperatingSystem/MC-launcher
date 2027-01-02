@@ -257,9 +257,9 @@ class Problem:
         }.get(k, self.detail or "No known cause was found.")
 
 
-def collect_logs(pack, started, prism=None):
-    """The run's crash report, latest.log and Prism's log, as text."""
-    out = {"crash": None, "latest": None, "prism": None}
+def collect_logs(pack, started, prism=None, ending=None):
+    """The run's crash report, latest.log and Prism's log, as text, and how it ended (Launch.ending())."""
+    out = {"crash": None, "latest": None, "prism": None, "ending": ending}
     reports = sorted(glob.glob(os.path.join(pack.folder, "crash-reports", "*.txt")), key=os.path.getmtime)
     if reports and os.path.getmtime(reports[-1]) >= started - 5:
         out["crash"] = _read(reports[-1])
@@ -288,17 +288,43 @@ PRISM_GAME_FAILED = re.compile(r"Game crashed\.|Process exited with code -?[1-9]
 ERROR_LINE = re.compile(r"Exception|Error|Caused by|FAILED|failed|Incompatible|requires|crash", re.IGNORECASE)
 
 
+# Exit codes of a game that was closed from outside: Alt+F4 or "end process" (SIGKILL, SIGTERM), Ctrl+C,
+# the end of the session
+CLOSED_FROM_OUTSIDE = (129, 130, 137, 143)
+KILLED = 137
+# Minecraft's own code for "the player quit, but something (often a mod) kept running for too long",
+# which also leaves a crash report behind
+SLOW_QUIT = 248  # -8
+SERVER_CRASH = re.compile(r"Description: Exception in server tick loop")
+
+
 def crashed(logs):
     """The game ended by a crash, not by the player closing it."""
-    from .prism import CRASHED, WINDOW_OPEN
-    text = (logs.get("crash") or "") + (logs.get("latest") or "")
-    if logs.get("crash") or CRASHED.search(text):
+    from .prism import CRASHED, STOPPING, WINDOW_OPEN
+    ending = logs.get("ending") or {}
+    code = ending.get("code")
+    report, latest = logs.get("crash") or "", logs.get("latest") or ""
+    window_opened = WINDOW_OPEN.search(latest) is not None
+    if code == SLOW_QUIT or (code == 0 and window_opened):
+        return False  # (it also ends with 0 when it couldn't open its window)
+    if not ending.get("shared") and STOPPING.search(latest):
+        # the player quit. Whatever went wrong while closing (a mod's leftover thread, the graphics
+        # driver) isn't worth a crash screen, except a world that may not have been saved
+        return SERVER_CRASH.search(report) is not None
+    if report:
+        return True
+    if code in CLOSED_FROM_OUTSIDE:
+        return code == KILLED and bool(ending.get("out_of_memory"))
+    if code:
+        return True
+    if CRASHED.search(latest) and not window_opened:
+        return True  # (a mod that only partly loaded writes some of these lines in a game that runs fine)
+    if "---- Minecraft Crash Report ----" in latest or "Game crashed! Crash report" in latest:
         return True
     if PRISM_GAME_FAILED.search(logs.get("prism") or ""):
         return True
     # it never got as far as opening its window, and the log says something went wrong
-    latest = logs.get("latest") or ""
-    return bool(latest) and not WINDOW_OPEN.search(latest) and error_lines({"latest": latest}) is not None
+    return bool(latest) and not window_opened and error_lines({"latest": latest}) is not None
 
 
 def error_lines(logs, limit=12):
@@ -405,7 +431,10 @@ def diagnose(pack, logs, did_not_start=False):
         add(Problem("prism_stopped", detail=_prism_reason(logs.get("prism"))))
     if not found and crashed(logs):
         d = re.search(r"Description: ([^\n]+)", logs.get("crash") or "")
-        add(Problem("unknown", detail=d.group(1) if d else None))
+        detail = d.group(1) if d else None
+        if not detail and (logs.get("ending") or {}).get("out_of_memory"):
+            detail = "The computer ran out of memory (RAM), so the system closed Minecraft. Close other programs."
+        add(Problem("unknown", detail=detail))
     # what the game said, for anything the launcher can't fix by itself
     said = error_lines(logs) if found else None
     for p in found:

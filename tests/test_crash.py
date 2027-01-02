@@ -38,6 +38,40 @@ class CrashTest(helpers.TempHome):
                 "crash": None, "prism": "Process exited with code 0"}
         self.assertFalse(crash.crashed(logs))
 
+    OPEN = "[12:00:00] [Render thread/INFO]: Sound engine started\n"
+    QUIT = OPEN + "[12:05:00] [Render thread/INFO]: Stopping!\n"
+
+    def ended(self, latest=OPEN, report=None, code=None, oom=False, shared=False, prism="Game crashed."):
+        return crash.crashed({"latest": latest, "crash": report, "prism": prism,
+                              "ending": {"code": code, "out_of_memory": oom, "shared": shared}})
+
+    def test_trouble_while_quitting_is_not_a_crash(self):
+        watchdog = "---- Minecraft Crash Report ----\nDescription: Client shutdown\n"
+        self.assertFalse(self.ended(self.QUIT, watchdog, 248))  # Minecraft's own "took too long to quit"
+        self.assertFalse(self.ended(self.QUIT, watchdog))
+        self.assertFalse(self.ended(self.QUIT, watchdog, 248, shared=True))
+        self.assertFalse(self.ended(self.QUIT, "# A fatal error has been detected by the Java Runtime", 134))
+        self.assertFalse(self.ended(self.QUIT, None, 1))
+        self.assertTrue(self.ended(self.QUIT, "Description: Exception in server tick loop\n", 255))
+
+    def test_killed_by_the_player_is_not_a_crash(self):
+        for code in (137, 143):
+            self.assertFalse(self.ended(code=code))
+            self.assertFalse(self.ended("[main/ERROR]: Error reading something\n", code=code))  # while it was starting
+        self.assertTrue(self.ended(code=137, oom=True))
+        self.assertTrue(self.ended(report="Description: Unexpected error\n", code=137))  # it had crashed and hung
+
+    def test_real_crashes_are_still_crashes(self):
+        self.assertTrue(self.ended(report="Description: Unexpected error\n", code=255))
+        self.assertTrue(self.ended(code=134))  # the graphics driver, without a word
+        self.assertTrue(self.ended(code=1))
+        self.assertTrue(self.ended("[main/WARN]: Failed to create window: no OpenGL\n", code=0, prism=""))
+
+    def test_mod_warnings_in_a_game_that_ran_are_not_a_crash(self):
+        log = "[main/WARN]: Mixin apply for mod sodium failed sodium.json:X\n" + self.OPEN
+        self.assertFalse(self.ended(log, code=0))
+        self.assertFalse(self.ended(log, prism=""))
+
     def test_prism_says_it_crashed(self):
         self.assertTrue(crash.crashed({"latest": "Sound engine started", "crash": None, "prism": "Game crashed."}))
 

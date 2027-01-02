@@ -248,7 +248,7 @@ class PlayScreen(QWidget):
         # Prism quits by itself after the game; anything left over would take the next launch
         time.sleep(3)
         prism.stop_hidden()
-        logs = crash.collect_logs(pack, launch.started, prism)
+        logs = crash.collect_logs(pack, launch.started, prism, launch.ending())
         if not crash.crashed(logs):
             return {"result": "ok"}
         problems = crash.diagnose(pack, logs)

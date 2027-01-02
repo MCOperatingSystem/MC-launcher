@@ -103,6 +103,15 @@ def write_bytes(pid):
     return None
 
 
+def out_of_memory_kills():
+    """How many programs Linux has killed since the computer started because the memory ran out."""
+    try:
+        with open("/proc/vmstat") as f:
+            return next((int(line.split()[1]) for line in f if line.startswith("oom_kill ")), 0)
+    except (OSError, ValueError):
+        return 0
+
+
 def alive(pid):
     return pid > 0 and (not LINUX or os.path.exists(f"/proc/{pid}")) and not zombie(pid)
 
@@ -140,8 +149,15 @@ def stop_tree(pid, wait=3.0):
                 pass
 
 
+def is_wrapper(args):
+    """libexec/game-env, which waits for the game with the game's whole command in its own."""
+    return bool(args) and os.path.basename(args[0]) in ("sh", "dash", "bash")
+
+
 def is_game(pid):
     args = cmdline(pid)
+    if is_wrapper(args):
+        return False
     for a in args:
         if "org.prismlauncher.EntryPoint" in a or "net.minecraft.client" in a:
             return True
