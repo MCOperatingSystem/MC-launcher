@@ -310,8 +310,9 @@ class Prism:
             real = None
         marker = f"/instances/{iid}/"
         for pid in procs.all_pids():
-            args = " ".join(procs.cmdline(pid)).replace("\\", "/")
-            if "org.prismlauncher.EntryPoint" not in args or procs.zombie(pid):
+            command = procs.cmdline(pid)
+            args = " ".join(command).replace("\\", "/")
+            if "org.prismlauncher.EntryPoint" not in args or procs.is_wrapper(command) or procs.zombie(pid):
                 continue
             if marker in args or (real and osdep.same_path(procs.cwd(pid) or os.sep, real)):
                 return pid
@@ -367,9 +368,28 @@ class Launch:
         self.args = args
         self.screen = screen
         self.started = time.time()
+        self.ooms = procs.out_of_memory_kills()
+        try:
+            os.unlink(self._exit_code_file())
+        except OSError:
+            pass
         self.process = prism.start_hidden(args, screen)
         self.detail = ""
         self.retried = False
+
+    def _exit_code_file(self):
+        return os.path.join(self.prism.instances_dir(), self.iid, "mcos-exit-code")
+
+    def ending(self):
+        """How the game ended, for crash.crashed(): its exit code (None if nobody saw it), whether the
+        system closed a program because the memory ran out, and whether another copy shares its log."""
+        try:
+            with open(self._exit_code_file(), encoding="utf-8") as f:
+                code = int(f.read())
+        except (OSError, ValueError):
+            code = None
+        return {"code": code, "out_of_memory": procs.out_of_memory_kills() > self.ooms,
+                "shared": self.shared_folder}
 
     def _game_running(self):
         if self.shared_folder:
@@ -464,7 +484,8 @@ class Launch:
                     return
             except OSError:
                 pass
-            if self.process.poll() is not None and not self._game_alive():
+            # (Prism can stay open after a crash, with a message on its hidden screen)
+            if (self.process.poll() is not None or os.path.exists(self._exit_code_file())) and not self._game_alive():
                 return
             time.sleep(0.5)
 

@@ -1,6 +1,9 @@
 import os
+import subprocess
+import sys
 import tempfile
 import time
+import unittest
 from unittest import mock
 
 import helpers
@@ -55,3 +58,22 @@ class ExitTest(helpers.TempHome):
                     mock.patch.object(prism.procs, "stop_tree") as stop:
                 l.wait_for_exit(linger=20)
             stop.assert_not_called()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "the wrapper is only for Linux")
+    def test_wrapper_notes_how_the_game_ended(self):
+        wrapper = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "libexec", "game-env")
+        l = self.launch(self.tmp)
+        l.prism.instances_dir.return_value = self.tmp
+        l.ooms = prism.procs.out_of_memory_kills()
+        os.makedirs(os.path.join(self.tmp, "x"))
+        self.assertIsNone(l.ending()["code"])
+        env = dict(os.environ, INST_DIR=os.path.join(self.tmp, "x"))
+        for script, code in (("exit 0", 0), ("exit 255", 255), ("kill -9 $$", 137)):
+            done = subprocess.run([wrapper, "sh", "-c", script], env=env, stderr=subprocess.DEVNULL)
+            self.assertEqual((done.returncode, l.ending()["code"]), (code, code))
+
+    def test_wrapper_is_not_taken_for_the_game(self):
+        game = ["/usr/bin/java", "-cp", "x", "org.prismlauncher.EntryPoint"]
+        for command, expected in ((game, True), (["/bin/sh", "/usr/lib/mcos-launcher/game-env"] + game, False)):
+            with mock.patch.object(prism.procs, "cmdline", return_value=command):
+                self.assertIs(prism.procs.is_game(1), expected)
